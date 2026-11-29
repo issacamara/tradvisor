@@ -101,13 +101,8 @@ SOURCE_PACING_SECONDS = 1
 RUNTIME_TARGET = "financial_ingestion_job"
 SOURCE_TIMEOUT_SECONDS = 30
 PROVIDER_TIMEOUT_SECONDS = 120
-_FINANCIAL_VALUE_KEYS = (
-    "revenue",
-    "net_income",
-    "total_debt",
-    "cash_and_cash_equivalents",
-    "total_equity",
-)
+_FINANCIAL_VALUE_KEYS = EXTRACTION_KEYS[1:]
+SELECTION_MODES = frozenset({"historical", "previous_year", "publication_year"})
 _LOG_TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,64}\Z")
 _SENSITIVE_LOG_TOKEN = re.compile(
     r"authorization|bearer|token|password|secret|api[_-]?key|email|uid|identifier|body",
@@ -160,22 +155,17 @@ def parse_annual_candidates(
     limit: int = 5,
     selection_mode: str = "historical",
 ) -> tuple[dict[str, Any], ...]:
-    from bs4 import BeautifulSoup
-
     symbol = symbol.strip()
     if not symbol:
         raise ValueError("symbol is required")
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError("limit must be a positive integer")
-    if not isinstance(selection_mode, str) or selection_mode not in {
-        "historical", "previous_year", "publication_year"
-    }:
+    if not isinstance(selection_mode, str) or selection_mode not in SELECTION_MODES:
         raise ValueError("selection_mode must be historical, previous_year, or publication_year")
 
-    soup = BeautifulSoup(html, "html.parser")
     by_year: dict[int, dict[str, Any]] = {}
     candidates: list[dict[str, Any]] = []
-    for row in soup.select("div.ligne_paire, div.ligne_impaire"):
+    for row in _listing_rows(html):
         link = row.find("a", href=True)
         if link is None:
             continue
@@ -228,6 +218,12 @@ def parse_annual_candidates(
 _DATE = re.compile(r"(\d{1,2})/(\d{1,2})/((?:19|20)\d{2})\Z")
 
 
+def _listing_rows(html: str) -> list[Any]:
+    from bs4 import BeautifulSoup
+
+    return BeautifulSoup(html, "html.parser").select("div.ligne_paire, div.ligne_impaire")
+
+
 def _publication_year(row: Any) -> int | None:
     for value in row.stripped_strings:
         match = _DATE.search(value)
@@ -241,11 +237,8 @@ def _publication_year(row: Any) -> int | None:
 
 
 def _page_publication_years(html: str) -> tuple[int, ...]:
-    from bs4 import BeautifulSoup
-
-    soup = BeautifulSoup(html, "html.parser")
     years = []
-    for row in soup.select("div.ligne_paire, div.ligne_impaire"):
+    for row in _listing_rows(html):
         year = _publication_year(row)
         if year is not None:
             years.append(year)
@@ -253,11 +246,8 @@ def _page_publication_years(html: str) -> tuple[int, ...]:
 
 
 def _page_fiscal_years(html: str) -> tuple[int, ...]:
-    from bs4 import BeautifulSoup
-
-    soup = BeautifulSoup(html, "html.parser")
     years = []
-    for row in soup.select("div.ligne_paire, div.ligne_impaire"):
+    for row in _listing_rows(html):
         link = row.find("a", href=True)
         if link is None:
             continue
@@ -338,9 +328,7 @@ class RuntimeConfiguration:
     ) -> "RuntimeConfiguration":
         values = os.environ if environ is None else environ
         selection_mode = values.get("TRADVISOR_FINANCIALS_SELECTION_MODE", "historical")
-        if not isinstance(selection_mode, str) or selection_mode not in {
-            "historical", "previous_year", "publication_year"
-        }:
+        if not isinstance(selection_mode, str) or selection_mode not in SELECTION_MODES:
             raise ValueError(
                 "TRADVISOR_FINANCIALS_SELECTION_MODE must be historical, previous_year, or publication_year"
             )
@@ -638,9 +626,7 @@ def run_batch(
     """Run one FI-1 batch without persisting source or provider evidence."""
     if not api_key:
         raise ValueError("OPENROUTER_API_KEY is required")
-    if not isinstance(selection_mode, str) or selection_mode not in {
-        "historical", "previous_year", "publication_year"
-    }:
+    if not isinstance(selection_mode, str) or selection_mode not in SELECTION_MODES:
         raise ValueError("FI-1 selection mode must be historical, previous_year, or publication_year")
     if (
         isinstance(max_duration_seconds, bool)

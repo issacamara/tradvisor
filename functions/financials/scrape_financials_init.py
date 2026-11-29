@@ -7,7 +7,6 @@ from ingestion_observability import emit_event, observed_entrypoint
 import os
 import re
 import gc
-import unicodedata
 from google.cloud import storage
 
 from company_reference import build_company_records, read_mapping
@@ -27,23 +26,6 @@ def load_company_mapping(csv_path):
         emit_event("ingestion.financials.mapping", "missing")
 
     return mapping
-
-
-def load_symbol_mapping(csv_path):
-    """Return the legacy name-to-symbol view of the complete mapping."""
-    return {
-        row['emetteur']: row['symbol']
-        for row in load_company_mapping(csv_path)
-        if row['emetteur'] and row['symbol']
-    }
-
-
-def normalize_text(text):
-    """Normalize string by removing accents and converting to lowercase."""
-    return ''.join(
-        c for c in unicodedata.normalize('NFD', text)
-        if unicodedata.category(c) != 'Mn'
-    ).lower()
 
 
 def extract_year_from_title(title):
