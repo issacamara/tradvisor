@@ -572,14 +572,6 @@ def save_extraction_artifact(bucket, pdf_sha256, evidence):
     return artifact
 
 
-def get_extraction_artifact_bucket(project_id, bucket_name):
-    from google.cloud import storage
-
-    credentials, _ = default()
-    client = storage.Client(credentials=credentials, project=project_id)
-    return client.bucket(bucket_name)
-
-
 def get_existing_data_in_bigquery(project_id, table_id):
     """Query BigQuery to get existing (symbol, fiscal_year) pairs."""
     client = bigquery.Client(project=project_id)
