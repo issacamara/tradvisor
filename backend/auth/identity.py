@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
+import contextlib
 from dataclasses import dataclass
 import hmac
+import logging
 import os
 from typing import Any, Protocol, cast
 
+from backend.observability import SanitizedLogger, configure_json_stdout
 from backend.recovery.register import Intent, StorageAdapter
+
+EVENTS = SanitizedLogger(configure_json_stdout(logging.getLogger(__name__)))
 
 class AuthenticationError(Exception):
     """A request cannot be authenticated or currently admitted."""
@@ -185,5 +190,8 @@ async def current_admission_check(uid: str, email: str, repository: AdmissionRep
     """Reusable request/replay guard; repository errors always deny access."""
     try:
         return await repository.is_admitted(uid, email)
-    except Exception:
+    except Exception as error:
+        # A class name the sanitizer rejects must not turn the deny into a crash.
+        with contextlib.suppress(ValueError):
+            EVENTS.event("auth.admission_check", "failed", attributes={"error_class": type(error).__name__})
         return False
