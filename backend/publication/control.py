@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import contextlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import logging
 from typing import Literal, Protocol, TypeVar
 
 from backend.configuration import PublicationControlConfiguration
@@ -15,6 +17,9 @@ from backend.contracts.publication_control import (
     ReadySourceInput,
     SourceInputIdentity,
 )
+from backend.observability import SanitizedLogger, configure_json_stdout
+
+EVENTS = SanitizedLogger(configure_json_stdout(logging.getLogger(__name__)))
 
 _T = TypeVar("_T")
 
@@ -262,7 +267,10 @@ class PublicationRequestController:
         for attempt in range(active_claim.attempt, MAX_ANALYTICAL_ATTEMPTS + 1):
             try:
                 self._invoker.invoke_and_wait(active_claim.identity)
-            except Exception:
+            except Exception as error:
+                # The outcome contract has no failure-detail field; log only the error class.
+                with contextlib.suppress(ValueError):
+                    EVENTS.event("publication.analytical_invoke", "failed", attributes={"error_class": type(error).__name__, "attempt": attempt})
                 failed = PublicationControlOutcome(
                     state="completed",
                     outcome="analytical_failed",
