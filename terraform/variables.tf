@@ -155,6 +155,12 @@ variable "environment" {
   }
 }
 
+variable "manage_artifact_registry_repository" {
+  description = "Whether Terraform manages the environment-local Artifact Registry repository lifecycle policy"
+  type        = bool
+  default     = false
+}
+
 variable "v1_environment_project_id" {
   description = "Explicit project ID authorized for this V1 runtime environment; set independently from project_id"
   type        = string
