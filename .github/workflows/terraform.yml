@@ -20,6 +20,7 @@ jobs:
     environment:
       name: ${{ github.event_name == 'pull_request' && ((github.base_ref == 'main') && 'production-plan' || 'development-plan') || ((github.ref_name == 'main') && 'production' || 'development') }}
     env:
+      FI1_CUTOVER_PREVIEW: ${{ github.event_name == 'pull_request' && github.base_ref == 'development' && github.head_ref == 'codex/fi1-development-cutover-plan' && github.event.pull_request.draft == true }}
       GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       GCP_REGION: ${{ vars.GCP_REGION }}
       ARTIFACT_REPOSITORY: ${{ vars.ARTIFACT_REPOSITORY }}
@@ -85,7 +86,7 @@ jobs:
           fi
           echo "enabled=$transition" >> "$GITHUB_OUTPUT"
       - name: Stage development dispatcher prepare phase
-        if: env.TF_VAR_environment == 'development' && steps.fi1-staging-transition.outputs.enabled == 'true'
+        if: env.TF_VAR_environment == 'development' && (steps.fi1-staging-transition.outputs.enabled == 'true' || env.FI1_CUTOVER_PREVIEW == 'true')
         working-directory: terraform
         run: |
           printf '%s\n' \
@@ -201,7 +202,6 @@ jobs:
         working-directory: terraform
         env:
           FI1_STAGING_TRANSITION: ${{ steps.fi1-staging-transition.outputs.enabled }}
-          FI1_CUTOVER_PREVIEW: ${{ github.event_name == 'pull_request' && github.base_ref == 'development' && github.head_ref == 'codex/fi1-development-cutover-plan' && github.event.pull_request.draft == true }}
           TF_VAR_v1_api_image: ${{ env.TF_VAR_environment == 'development' && steps.deployed-images.outputs.api_image || vars.APPROVED_API_IMAGE }}
           TF_VAR_v1_batch_image: ${{ env.TF_VAR_environment == 'development' && steps.deployed-images.outputs.api_image || vars.APPROVED_API_IMAGE }}
           TF_VAR_fi1_financial_job_image: ${{ steps.deployed-images.outputs.fi1_image }}
