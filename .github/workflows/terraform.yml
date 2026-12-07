@@ -201,6 +201,7 @@ jobs:
         working-directory: terraform
         env:
           FI1_STAGING_TRANSITION: ${{ steps.fi1-staging-transition.outputs.enabled }}
+          FI1_CUTOVER_PREVIEW: ${{ github.event_name == 'pull_request' && github.base_ref == 'development' && github.head_ref == 'codex/fi1-development-cutover-plan' && github.event.pull_request.draft == true }}
           TF_VAR_v1_api_image: ${{ env.TF_VAR_environment == 'development' && steps.deployed-images.outputs.api_image || vars.APPROVED_API_IMAGE }}
           TF_VAR_v1_batch_image: ${{ env.TF_VAR_environment == 'development' && steps.deployed-images.outputs.api_image || vars.APPROVED_API_IMAGE }}
           TF_VAR_fi1_financial_job_image: ${{ steps.deployed-images.outputs.fi1_image }}
@@ -214,6 +215,10 @@ jobs:
             echo "Terraform plan preparation failed." >&2
             exit 1
           fi
+          if [ "$FI1_CUTOVER_PREVIEW" = true ]; then
+            test "$GCP_PROJECT_ID" = dev-tradvisor || exit 1
+            export TF_VAR_fi1_financial_scheduler_target=replacement
+          fi
           if ! terraform plan -out=tfplan -input=false -no-color >/dev/null 2>&1; then
             echo "Terraform plan generation failed." >&2
             exit 1
@@ -223,3 +228,22 @@ jobs:
             terraform show -json tfplan | python3 ../scripts/deployment/verify_fi1_staging_plan.py
           fi
           terraform show -json tfplan | jq -r '[.resource_changes[]?.change.actions[]] | group_by(.) | map({action: .[0], count: length})'
+          if [ "$FI1_CUTOVER_PREVIEW" = true ]; then
+            set -o pipefail
+            if terraform show -json tfplan | jq -e '
+              [.resource_changes[] | select(.change.actions != ["no-op"])] as $changes
+              | ($changes | length == 1)
+              and ($changes[0].address == "google_cloud_scheduler_job.fi1_financials[0]")
+              and ($changes[0].change.actions == ["update"])
+              and ($changes[0].change | (
+                (.before.http_target[0].uri | endswith("/jobs/tradvisor-fi1-financials:run"))
+                and (.after.http_target[0].uri | endswith("/jobs/scrape-financials:run"))
+                and ((.before | del(.http_target[0].uri)) == (.after | del(.http_target[0].uri)))
+              ))
+            ' >/dev/null 2>&1; then
+              echo "Verified: the development plan changes only the existing Scheduler target in place."
+            else
+              echo "The development plan did not meet the Scheduler-only cutover criteria."
+              exit 1
+            fi
+          fi
