@@ -388,6 +388,7 @@ jobs:
         env:
           NEXT_PUBLIC_FIREBASE_API_KEY: ${{ secrets.PROD_FIREBASE_API_KEY }}
           ACTION: ${{ inputs.action }}
+          PROD_TRADVISOR_API_URL: ${{ vars.PROD_TRADVISOR_API_URL }}
         run: |
           if [ "$ACTION" = "apply" ]; then
             NEXT_PUBLIC_TRADVISOR_API_URL="$(gcloud run services describe tradvisor-v1-api \
@@ -396,7 +397,7 @@ jobs:
               --format='value(status.url)' \
               --quiet)"
           else
-            NEXT_PUBLIC_TRADVISOR_API_URL="${{ vars.PROD_TRADVISOR_API_URL }}"
+            NEXT_PUBLIC_TRADVISOR_API_URL="$PROD_TRADVISOR_API_URL"
           fi
           test -n "$NEXT_PUBLIC_FIREBASE_API_KEY"
           test -n "$NEXT_PUBLIC_TRADVISOR_API_URL"

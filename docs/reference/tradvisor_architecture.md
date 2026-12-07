@@ -3,14 +3,14 @@
 **Status:** Active V1 architecture
 
 The operational V1 boundary is summarized in
-[`docs/operations/v1-scope.md`](docs/operations/v1-scope.md). It is a
+[`docs/operations/v1-scope.md`](../operations/v1-scope.md). It is a
 companion to this architecture, not a separate product specification.
 **Engineering amendment:** TF-1, approved 2026-10-12 and incorporated 2026-10-14. R1–R7 define the target design; implementation and compliance verification remain pending.
 **Financial-ingestion amendment:** FI-1, approved 2026-11-01 and incorporated
 2026-11-01. It replaces the financial Cloud Function chain with one monthly
 Cloud Run Job and makes BigQuery the only retained financial-ingestion record.
 Its orchestration-ready Gate 2 handoff, contracts, retirement scope, and wave
-plan are in [`docs/architecture/financial-ingestion-fi-1.md`](docs/architecture/financial-ingestion-fi-1.md).
+plan are in [`docs/architecture/financial-ingestion-fi-1.md`](../architecture/financial-ingestion-fi-1.md).
 
 ## Scope
 
