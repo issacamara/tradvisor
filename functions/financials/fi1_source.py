@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
+from .fi1_config import SELECTION_MODES
 from .richbourse_client import fetch as richbourse_fetch
 from .richbourse_client import is_approved_url
 
@@ -71,22 +72,17 @@ def parse_annual_candidates(
     limit: int = 5,
     selection_mode: str = "historical",
 ) -> tuple[dict[str, Any], ...]:
-    from bs4 import BeautifulSoup
-
     symbol = symbol.strip()
     if not symbol:
         raise ValueError("symbol is required")
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError("limit must be a positive integer")
-    if not isinstance(selection_mode, str) or selection_mode not in {
-        "historical", "previous_year", "publication_year"
-    }:
+    if not isinstance(selection_mode, str) or selection_mode not in SELECTION_MODES:
         raise ValueError("selection_mode must be historical, previous_year, or publication_year")
 
-    soup = BeautifulSoup(html, "html.parser")
     by_year: dict[int, dict[str, Any]] = {}
     candidates: list[dict[str, Any]] = []
-    for row in soup.select("div.ligne_paire, div.ligne_impaire"):
+    for row in _listing_rows(html):
         link = row.find("a", href=True)
         if link is None:
             continue
@@ -139,6 +135,12 @@ def parse_annual_candidates(
 _DATE = re.compile(r"(\d{1,2})/(\d{1,2})/((?:19|20)\d{2})\Z")
 
 
+def _listing_rows(html: str) -> list[Any]:
+    from bs4 import BeautifulSoup
+
+    return BeautifulSoup(html, "html.parser").select("div.ligne_paire, div.ligne_impaire")
+
+
 def _publication_year(row: Any) -> int | None:
     for value in row.stripped_strings:
         match = _DATE.search(value)
@@ -152,11 +154,8 @@ def _publication_year(row: Any) -> int | None:
 
 
 def _page_publication_years(html: str) -> tuple[int, ...]:
-    from bs4 import BeautifulSoup
-
-    soup = BeautifulSoup(html, "html.parser")
     years = []
-    for row in soup.select("div.ligne_paire, div.ligne_impaire"):
+    for row in _listing_rows(html):
         year = _publication_year(row)
         if year is not None:
             years.append(year)
@@ -164,11 +163,8 @@ def _page_publication_years(html: str) -> tuple[int, ...]:
 
 
 def _page_fiscal_years(html: str) -> tuple[int, ...]:
-    from bs4 import BeautifulSoup
-
-    soup = BeautifulSoup(html, "html.parser")
     years = []
-    for row in soup.select("div.ligne_paire, div.ligne_impaire"):
+    for row in _listing_rows(html):
         link = row.find("a", href=True)
         if link is None:
             continue

@@ -56,6 +56,7 @@ from .fi1_config import (
     MAX_PAGE_CONCURRENCY,
     MAX_RUNTIME_SECONDS,
     RuntimeConfiguration,
+    SELECTION_MODES,
     SOURCE_PACING_SECONDS,
 )
 from .fi1_config import RUNTIME_TARGET, parse_model_order
@@ -230,9 +231,7 @@ def run_batch(
     """Run one FI-1 batch without persisting source or provider evidence."""
     if not api_key:
         raise ValueError("OPENROUTER_API_KEY is required")
-    if not isinstance(selection_mode, str) or selection_mode not in {
-        "historical", "previous_year", "publication_year"
-    }:
+    if not isinstance(selection_mode, str) or selection_mode not in SELECTION_MODES:
         raise ValueError("FI-1 selection mode must be historical, previous_year, or publication_year")
     if (
         isinstance(max_duration_seconds, bool)

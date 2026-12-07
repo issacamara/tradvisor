@@ -71,13 +71,7 @@ Output format:\x20
 
 """
 PROVIDER_TIMEOUT_SECONDS = 120
-_FINANCIAL_VALUE_KEYS = (
-    "revenue",
-    "net_income",
-    "total_debt",
-    "cash_and_cash_equivalents",
-    "total_equity",
-)
+_FINANCIAL_VALUE_KEYS = EXTRACTION_KEYS[1:]
 
 
 def validate_extraction(

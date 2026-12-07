@@ -13,6 +13,7 @@ MAX_PAGE_CONCURRENCY = 4
 MAX_ANNUAL_CANDIDATES = 5
 SOURCE_PACING_SECONDS = 1
 RUNTIME_TARGET = "financial_ingestion_job"
+SELECTION_MODES = frozenset({"historical", "previous_year", "publication_year"})
 _MODEL_ID = re.compile(r"[a-z0-9][a-z0-9_.-]*/[A-Za-z0-9_.:-]+")
 
 
@@ -45,9 +46,7 @@ class RuntimeConfiguration:
     ) -> "RuntimeConfiguration":
         values = os.environ if environ is None else environ
         selection_mode = values.get("TRADVISOR_FINANCIALS_SELECTION_MODE", "historical")
-        if not isinstance(selection_mode, str) or selection_mode not in {
-            "historical", "previous_year", "publication_year"
-        }:
+        if not isinstance(selection_mode, str) or selection_mode not in SELECTION_MODES:
             raise ValueError(
                 "TRADVISOR_FINANCIALS_SELECTION_MODE must be historical, previous_year, or publication_year"
             )

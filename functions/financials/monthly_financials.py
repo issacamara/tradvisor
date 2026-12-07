@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import urljoin, urlparse
 from uuid import uuid4
 
+from .fi1_job import EXTRACTION_KEYS, OPENROUTER_URL
 from .fi1_job import MODEL_ORDER as MODELS
 from .fi1_job import OWNER_EXTRACTION_PROMPT as PROMPT
 from .fi1_job import parse_model_order
@@ -30,8 +31,7 @@ from .richbourse_client import fetch as richbourse_fetch
 
 BASE = "https://www.richbourse.com"
 LIST_URL = BASE + "/common/actualite-categorie/index/etats-financiers"
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-FIELDS = ("revenue", "net_income", "total_debt", "cash_and_cash_equivalents", "total_equity")
+FIELDS = EXTRACTION_KEYS[1:]
 COLUMNS = ("symbol", "fiscal_year", *FIELDS, "collected_at", "document_link")
 ANNUAL = re.compile(r"exercice|annuel|etats? financiers?|comptes|provisoire")
 INTERIM = re.compile(r"trimestr|semestr")
