@@ -17,11 +17,8 @@ EXTRACTION_KEYS = (
     "total_equity",
 )
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-MODEL_ORDER = (
-    "gemma-4-31b-it",
-    "nvidia/nemotron-3.5-lightning:free",
-    "openai/gpt-4o-mini",
-)
+# Single default model chain; Terraform and monthly_financials must match it.
+MODEL_ORDER = ("google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free")
 OWNER_EXTRACTION_PROMPT = """You are a financial data extraction expert. Extract structured financial data from a BRVM annual financial statement PDF.
 
 For each document, extract the following fields:

@@ -58,7 +58,7 @@ from .fi1_config import (
     RuntimeConfiguration,
     SOURCE_PACING_SECONDS,
 )
-from .fi1_config import RUNTIME_TARGET
+from .fi1_config import RUNTIME_TARGET, parse_model_order
 
 # Names moved to the fi1_* modules; kept importable from here for callers and tests.
 __all__ = [
@@ -76,6 +76,7 @@ __all__ = [
     "_plain_text",
     "_publication_year",
     "is_approved_document_url",
+    "parse_model_order",
     "richbourse_symbol_page_url",
 ]
 
@@ -517,6 +518,8 @@ def _extract_candidate(
             )
             if not any(extraction[key] is not None for key in _FINANCIAL_VALUE_KEYS):
                 raise ValueError("provider result has no usable financial values")
+            if model != model_order[0]:
+                print(f"FI-1 fallback model used ({_safe_log_token(model)})", flush=True)
             return extraction
         except JobDeadlineExceeded:
             raise

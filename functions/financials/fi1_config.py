@@ -13,6 +13,16 @@ MAX_PAGE_CONCURRENCY = 4
 MAX_ANNUAL_CANDIDATES = 5
 SOURCE_PACING_SECONDS = 1
 RUNTIME_TARGET = "financial_ingestion_job"
+_MODEL_ID = re.compile(r"[a-z0-9][a-z0-9_.-]*/[A-Za-z0-9_.:-]+")
+
+
+def parse_model_order(primary: str, fallbacks_csv: str) -> tuple[str, ...]:
+    """Validate the ordered OpenRouter chain: provider-prefixed, unique ids."""
+    fallbacks = [item.strip() for item in fallbacks_csv.split(",") if item.strip()]
+    order = (primary, *fallbacks)
+    if len(set(order)) != len(order) or not all(_MODEL_ID.fullmatch(m) for m in order):
+        raise ValueError("model configuration must be unique provider/model ids")
+    return order
 
 
 @dataclass(frozen=True)
@@ -65,15 +75,10 @@ class RuntimeConfiguration:
         if staging_table != prefix + "financials_staging":
             raise ValueError("FI-1 staging table does not match its managed dataset")
 
-        primary = values.get("TRADVISOR_FINANCIALS_MODEL_PRIMARY", "")
-        fallbacks = tuple(
-            item.strip()
-            for item in values.get("TRADVISOR_FINANCIALS_MODEL_FALLBACKS", "").split(",")
-            if item.strip()
+        model_order = parse_model_order(
+            values.get("TRADVISOR_FINANCIALS_MODEL_PRIMARY", ""),
+            values.get("TRADVISOR_FINANCIALS_MODEL_FALLBACKS", ""),
         )
-        model_order = (primary, *fallbacks)
-        if not primary or len(set(model_order)) != len(model_order):
-            raise ValueError("FI-1 model configuration must contain unique ordered models")
 
         def bounded_integer(name: str, *, minimum: int, maximum: int) -> int:
             value = values.get(name, "")
