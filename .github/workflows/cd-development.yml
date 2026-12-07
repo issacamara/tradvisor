@@ -30,6 +30,12 @@ on:
         description: "GitHub Actions run ID that produced the release bundle"
         required: true
         type: string
+      fi1_scheduler_target:
+        description: "Manual plan only. Specify an FI-1 cutover or rollback target"
+        required: false
+        default: configured
+        type: choice
+        options: [configured, legacy, replacement]
       terraform_plan_run_id:
         description: "GitHub Actions run ID containing the reviewed Terraform plan (apply only)"
         required: false
@@ -138,6 +144,29 @@ jobs:
         id: delivery-gate
         run: |
           echo "proceed=true" >> "$GITHUB_OUTPUT"
+      - name: Select development FI-1 Scheduler target
+        id: fi1-scheduler-target
+        env:
+          CONFIGURED_TARGET: ${{ vars.FI1_FINANCIAL_SCHEDULER_TARGET || 'legacy' }}
+          REQUESTED_TARGET: ${{ inputs.fi1_scheduler_target || 'configured' }}
+        run: |
+          case "$CONFIGURED_TARGET" in
+            legacy|replacement) ;;
+            *) echo "Invalid configured FI-1 Scheduler target." >&2; exit 1 ;;
+          esac
+          case "$REQUESTED_TARGET" in
+            configured)
+              printf 'target=%s\nmode=steady\n' "$CONFIGURED_TARGET" >> "$GITHUB_OUTPUT"
+              ;;
+            legacy|replacement)
+              if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [ "$DELIVERY_ACTION" != plan ]; then
+                echo "An explicit FI-1 Scheduler target requires a manual plan." >&2
+                exit 1
+              fi
+              printf 'target=%s\nmode=transition\n' "$REQUESTED_TARGET" >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo "Invalid requested FI-1 Scheduler target." >&2; exit 1 ;;
+          esac
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -220,6 +249,16 @@ jobs:
         if: steps.delivery-gate.outputs.proceed == 'true' && env.DELIVERY_ACTION != 'frontend'
         working-directory: terraform
         run: terraform init -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="prefix=$TF_STATE_PREFIX"
+      - name: Verify FI-1 Scheduler changes in the reviewed manual plan
+        id: fi1-scheduler-apply
+        if: steps.delivery-gate.outputs.proceed == 'true' && env.DELIVERY_ACTION == 'apply' && github.event_name == 'workflow_dispatch'
+        working-directory: terraform
+        env:
+          FI1_TARGET: ${{ steps.fi1-scheduler-target.outputs.target }}
+        run: |
+          set -o pipefail
+          terraform show -json ../reviewed-plan/tfplan 2>/dev/null \
+            | python3 ../scripts/deployment/verify_fi1_scheduler_plan.py apply "$FI1_TARGET" >> "$GITHUB_OUTPUT"
       - name: Stage retired dispatcher protection transition
         if: steps.delivery-gate.outputs.proceed == 'true' && (env.DELIVERY_ACTION == 'plan' || env.DELIVERY_ACTION == 'apply')
         working-directory: terraform
@@ -277,7 +316,11 @@ jobs:
           import_if_absent 'google_cloud_scheduler_job.jobs["job5"]' "projects/$TF_VAR_project_id/locations/$GCP_REGION/jobs/financials-job"
           import_if_absent 'google_cloud_scheduler_job.jobs["job6"]' "projects/$TF_VAR_project_id/locations/$GCP_REGION/jobs/ratings-job"
       - name: Restore temporary Terraform Cloud Tasks permission
-        if: steps.delivery-gate.outputs.proceed == 'true' && (env.DELIVERY_ACTION == 'plan' || env.DELIVERY_ACTION == 'apply')
+        if: >-
+          steps.delivery-gate.outputs.proceed == 'true' &&
+          (env.DELIVERY_ACTION == 'plan' || env.DELIVERY_ACTION == 'apply') &&
+          steps.fi1-scheduler-target.outputs.mode != 'transition' &&
+          steps.fi1-scheduler-apply.outputs.transition != 'true'
         env:
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'dev-tradvisor' }}
         run: |
@@ -325,6 +368,8 @@ jobs:
           TF_VAR_v1_api_image: ${{ steps.release-image.outputs.api_image }}
           TF_VAR_v1_batch_image: ${{ steps.release-image.outputs.api_image }}
           TF_VAR_fi1_financial_job_image: ${{ steps.release-image.outputs.fi1_job_image }}
+          TF_VAR_fi1_financial_scheduler_target: ${{ steps.fi1-scheduler-target.outputs.target }}
+          FI1_PLAN_MODE: ${{ steps.fi1-scheduler-target.outputs.mode }}
           TF_VAR_v1_batch_command: '["python", "-m", "backend.commands.daily_publication"]'
           TF_VAR_v1_financials_table: ${{ vars.GCP_PROJECT_ID || 'dev-tradvisor' }}.stocks.financials
           TF_VAR_publication_control_service_url: ${{ vars.TRADVISOR_PUBLICATION_CONTROL_SERVICE_URL }}
@@ -349,6 +394,9 @@ jobs:
             tail -80 terraform-show-diagnostic.txt >&2
             exit 1
           fi
+          terraform show -json tfplan 2>/dev/null \
+            | python3 ../scripts/deployment/verify_fi1_scheduler_plan.py \
+              "$FI1_PLAN_MODE" "$TF_VAR_fi1_financial_scheduler_target"
       - name: Create reviewed development Terraform plan attestation
         if: >-
           steps.delivery-gate.outputs.proceed == 'true' &&
@@ -427,7 +475,8 @@ jobs:
         if: >-
           steps.delivery-gate.outputs.proceed == 'true' &&
           env.DELIVERY_ACTION == 'apply' &&
-          steps.verify-initial-fi1-staging.outputs.initial_staging != 'true'
+          steps.verify-initial-fi1-staging.outputs.initial_staging != 'true' &&
+          steps.fi1-scheduler-apply.outputs.transition != 'true'
         env:
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'dev-tradvisor' }}
           GCP_REGION: ${{ vars.GCP_REGION || 'europe-central2' }}
@@ -499,7 +548,10 @@ jobs:
             exit "$apply_status"
           fi
       - name: Build development frontend
-        if: steps.delivery-gate.outputs.proceed == 'true' && (env.DELIVERY_ACTION == 'apply' || env.DELIVERY_ACTION == 'frontend')
+        if: >-
+          steps.delivery-gate.outputs.proceed == 'true' &&
+          (env.DELIVERY_ACTION == 'apply' || env.DELIVERY_ACTION == 'frontend') &&
+          steps.fi1-scheduler-apply.outputs.transition != 'true'
         working-directory: frontend
         env:
           NEXT_PUBLIC_FIREBASE_API_KEY: ${{ secrets.DEV_FIREBASE_API_KEY }}
@@ -510,7 +562,10 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
       - name: Deploy static frontend
-        if: steps.delivery-gate.outputs.proceed == 'true' && (env.DELIVERY_ACTION == 'apply' || env.DELIVERY_ACTION == 'frontend')
+        if: >-
+          steps.delivery-gate.outputs.proceed == 'true' &&
+          (env.DELIVERY_ACTION == 'apply' || env.DELIVERY_ACTION == 'frontend') &&
+          steps.fi1-scheduler-apply.outputs.transition != 'true'
         run: npx --yes firebase-tools@13.29.1 deploy --only hosting --project "$GCP_PROJECT_ID" --non-interactive
       - name: Check deployed development endpoints
         if: steps.delivery-gate.outputs.proceed == 'true' && env.DELIVERY_ACTION == 'apply'

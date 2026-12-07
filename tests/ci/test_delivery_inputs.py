@@ -262,3 +262,24 @@ def test_development_imports_complete_before_reviewed_plan_generation() -> None:
     assert workflow.index("Import existing development shares table") < workflow.index("Plan development changes")
     assert "terraform import \"$address\" \"$resource_id\"" in import_step
 
+
+
+def test_development_scheduler_transition_is_verified_before_saving_or_applying() -> None:
+    workflow = (Path(__file__).parents[2] / ".github/workflows/cd-development.yml").read_text()
+    assert "vars.FI1_FINANCIAL_SCHEDULER_TARGET || 'legacy'" in workflow
+    assert "An explicit FI-1 Scheduler target requires a manual plan." in workflow
+    assert 'verify_fi1_scheduler_plan.py apply "$FI1_TARGET"' in workflow
+    assert workflow.index("Verify manually supplied development Terraform plan") < workflow.index(
+        "Verify FI-1 Scheduler changes in the reviewed manual plan"
+    ) < workflow.index("Restore temporary Terraform Cloud Tasks permission")
+    plan_step = workflow.split("      - name: Plan development changes", 1)[1].split("      - name:", 1)[0]
+    assert 'verify_fi1_scheduler_plan.py' in plan_step
+    assert '"$FI1_PLAN_MODE" "$TF_VAR_fi1_financial_scheduler_target"' in plan_step
+    for step in (
+        "Restore temporary Terraform Cloud Tasks permission",
+        "Clear protection on retired workflow dispatcher",
+        "Build development frontend",
+        "Deploy static frontend",
+    ):
+        block = workflow.split(f"      - name: {step}", 1)[1].split("      - name:", 1)[0]
+        assert "steps.fi1-scheduler-apply.outputs.transition != 'true'" in block
