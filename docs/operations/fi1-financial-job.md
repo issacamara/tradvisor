@@ -60,6 +60,18 @@ ready. No second schedule is created. Rollback changes the target to `legacy`
 through a separately approved delivery. Do not remove the rollback Job or its
 invoker grant until a separate retirement decision is approved.
 
+Development delivery reads the `FI1_FINANCIAL_SCHEDULER_TARGET` environment
+variable from GitHub Actions, with `legacy` as the default. Once approved to
+prepare a cutover or rollback, dispatch Development delivery with action
+`plan`, retirement phase `prepare`, and `fi1_scheduler_target` set to
+`replacement` or `legacy`, respectively. Review the privately saved plan.
+After separate apply approval, set the development environment variable to
+match the reviewed target and dispatch `apply` with the saved plan run ID and
+the same release. Automatic delivery rejects a Scheduler target change even
+if the variable is updated before the manual apply. Following the manual
+apply, it uses the configured target to preserve the change. Cutover and
+rollback leave the existing pause state in place.
+
 **Plan stop gate:** The staging plan may create the replacement Job and its
 invoker grant while leaving the legacy Job, existing Scheduler, and financial
 tables unchanged. A separately approved cutover plan may update only the
