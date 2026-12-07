@@ -221,7 +221,7 @@ jobs:
           TF_VAR_fi1_financial_job_image: ${{ steps.deployed-images.outputs.fi1_image }}
           TF_VAR_publication_control_service_url: ${{ vars.TRADVISOR_PUBLICATION_CONTROL_SERVICE_URL }}
         run: |
-          trap 'rm -f tfplan plan-attestation.json cutover-reviewed-plan.tar.gz; rm -rf cutover-plan-bundle' EXIT
+          trap 'rm -f tfplan plan-attestation.json cutover-reviewed-plan.tar.gz plan-error.log; rm -rf cutover-plan-bundle' EXIT
           if ! terraform init \
             -backend-config="bucket=$TF_STATE_BUCKET" \
             -backend-config="prefix=$TF_STATE_PREFIX" \
@@ -235,8 +235,24 @@ jobs:
             git diff --quiet "$PR_BASE_SHA" -- . ../scripts/deployment || { echo "The cutover preview must use the deployed Terraform and attestation sources."; exit 1; }
             export TF_VAR_fi1_financial_scheduler_target=replacement
           fi
-          if ! terraform plan -out=tfplan -input=false -no-color >/dev/null 2>&1; then
+          if ! terraform plan -lock-timeout=120s -out=tfplan -input=false -no-color >plan-error.log 2>&1; then
             echo "Terraform plan generation failed." >&2
+            if [ "$FI1_CUTOVER_PREVIEW" = true ]; then
+              python3 - <<'PY_ERROR'
+          from pathlib import Path
+          text = Path("plan-error.log").read_text(errors="replace").lower()
+          categories = {
+              "state lock": ("acquiring the state lock", "lock info:"),
+              "Google Cloud permissions": ("permission denied", "permissiondenied", "forbidden", "error 403", "error 401"),
+              "provider connection": ("deadline exceeded", "connection refused", "unavailable", "tls handshake"),
+              "protected resource": ("cannot be destroyed", "prevent_destroy"),
+              "Terraform inputs": ("invalid value for variable", "no value for required variable", "invalid function argument"),
+              "provider error": ("inconsistent result", "plugin did not respond", "plugin crashed", "failed to load plugin"),
+          }
+          matched = [name for name, phrases in categories.items() if any(phrase in text for phrase in phrases)]
+          print("Redacted plan failure categories: " + (", ".join(matched) or "uncategorized"))
+          PY_ERROR
+            fi
             exit 1
           fi
           if [ "$FI1_STAGING_TRANSITION" = true ]; then
