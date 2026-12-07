@@ -165,9 +165,18 @@ jobs:
           print(f"::add-mask::{api_image}")
           print(f"::add-mask::{fi1_image}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"release_id={evidence['release_id']}", file=output)
               print(f"api_image={api_image}", file=output)
               print(f"fi1_image={fi1_image}", file=output)
           PY
+      - name: Download the deployed cutover release
+        if: env.FI1_CUTOVER_PREVIEW == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: tradvisor-${{ steps.deployed-images.outputs.release_id }}
+          run-id: ${{ steps.deployment.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: cutover-release
       - name: Validate isolated target and approved image
         env:
           TF_VAR_v1_api_image: ${{ env.TF_VAR_environment == 'development' && steps.deployed-images.outputs.api_image || vars.APPROVED_API_IMAGE }}
@@ -198,16 +207,21 @@ jobs:
         with:
           workload_identity_provider: ${{ (github.base_ref == 'main' || github.ref_name == 'main') && secrets.PROD_WORKLOAD_IDENTITY_PROVIDER || secrets.DEV_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ (github.base_ref == 'main' || github.ref_name == 'main') && secrets.PROD_SERVICE_ACCOUNT || secrets.DEV_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        if: env.FI1_CUTOVER_PREVIEW == 'true'
       - name: Plan without publishing state or plan contents
         working-directory: terraform
         env:
+          RELEASE_ID: ${{ steps.deployed-images.outputs.release_id }}
+          RELEASE_RUN_ID: ${{ steps.deployment.outputs.run_id }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           FI1_STAGING_TRANSITION: ${{ steps.fi1-staging-transition.outputs.enabled }}
           TF_VAR_v1_api_image: ${{ env.TF_VAR_environment == 'development' && steps.deployed-images.outputs.api_image || vars.APPROVED_API_IMAGE }}
           TF_VAR_v1_batch_image: ${{ env.TF_VAR_environment == 'development' && steps.deployed-images.outputs.api_image || vars.APPROVED_API_IMAGE }}
           TF_VAR_fi1_financial_job_image: ${{ steps.deployed-images.outputs.fi1_image }}
           TF_VAR_publication_control_service_url: ${{ vars.TRADVISOR_PUBLICATION_CONTROL_SERVICE_URL }}
         run: |
-          trap 'rm -f tfplan' EXIT
+          trap 'rm -f tfplan plan-attestation.json cutover-reviewed-plan.tar.gz; rm -rf cutover-plan-bundle' EXIT
           if ! terraform init \
             -backend-config="bucket=$TF_STATE_BUCKET" \
             -backend-config="prefix=$TF_STATE_PREFIX" \
@@ -217,6 +231,8 @@ jobs:
           fi
           if [ "$FI1_CUTOVER_PREVIEW" = true ]; then
             test "$GCP_PROJECT_ID" = dev-tradvisor || exit 1
+            test "$RELEASE_ID" = "$PR_BASE_SHA" || { echo "The development base has no matching deployed release."; exit 1; }
+            git diff --quiet "$PR_BASE_SHA" -- . ../scripts/deployment || { echo "The cutover preview must use the deployed Terraform and attestation sources."; exit 1; }
             export TF_VAR_fi1_financial_scheduler_target=replacement
           fi
           if ! terraform plan -out=tfplan -input=false -no-color >/dev/null 2>&1; then
@@ -241,6 +257,45 @@ jobs:
                 and ((.before | del(.http_target[0].uri)) == (.after | del(.http_target[0].uri)))
               ))
             ' >/dev/null 2>&1; then
+              python3 ../scripts/deployment/terraform_plan_attestation.py create \
+                --plan tfplan \
+                --release-manifest ../cutover-release/manifest/release-manifest.json \
+                --release-run-id "$RELEASE_RUN_ID" \
+                --environment development \
+                --project-id "$GCP_PROJECT_ID" \
+                --state-bucket "$TF_STATE_BUCKET" \
+                --state-prefix "$TF_STATE_PREFIX" \
+                --api-image "$TF_VAR_v1_api_image" \
+                --output plan-attestation.json || exit 1
+
+              mkdir -p cutover-plan-bundle/function-source-archives
+              cp ./*.zip cutover-plan-bundle/function-source-archives/ || exit 1
+              cp tfplan plan-attestation.json cutover-plan-bundle/ || exit 1
+              tar -czf cutover-reviewed-plan.tar.gz -C cutover-plan-bundle . || exit 1
+              python3 - <<'PY_STORAGE' || exit 1
+          import os
+          import re
+          import subprocess
+
+          env = os.environ
+          release = env["RELEASE_ID"]
+          run = env["GITHUB_RUN_ID"]
+          assert re.fullmatch(r"[a-f0-9]{40}", release)
+          assert re.fullmatch(r"[0-9]+", run)
+          destination = (
+              f"gs://{env['TF_STATE_BUCKET']}/reviewed-plans/development/"
+              f"{run}/{release}-prepare.tar.gz"
+          )
+          result = subprocess.run(
+              ["gcloud", "storage", "cp", "--quiet", "--no-clobber",
+               f"--project={env['GCP_PROJECT_ID']}", "cutover-reviewed-plan.tar.gz",
+               destination],
+              capture_output=True,
+          )
+          if result.returncode:
+              raise SystemExit("The plan passed verification, but private storage failed.")
+          print("Saved the verified development plan and attestation privately.")
+          PY_STORAGE
               echo "Verified: the development plan changes only the existing Scheduler target in place."
             else
               echo "The development plan did not meet the Scheduler-only cutover criteria."
