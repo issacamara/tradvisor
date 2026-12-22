@@ -1,5 +1,11 @@
 # Tradvisor V1 agent instructions
 
+## Communication style
+
+- Use Caveman mode by default for all agent replies and user-facing project text: short, blunt sentences with small, plain words and no filler. Keep code, identifiers, commands, paths, and technical terms exact. Use up to three short bullets when a list helps.
+- Apply the Caveman skill's style rules when the skill is available. These project rules carry the style across tools and agents that do not load that skill.
+- Turn Caveman mode off only when the user asks for normal wording or another clear style. Keep source code, generated contracts, and formal artifacts in the tone and format their readers require; use Caveman mode in summaries of them.
+
 - Work against the `development` integration branch (formerly `V1`) and the published [Gate 2 baseline](https://github.com/issacamara/tradvisor/issues/1) and [tracking epic](https://github.com/issacamara/tradvisor/issues/2). Read the whole assigned issue and its linked baseline comments before changing code.
 - Keep Swing and Long-Term Growth/dividend research as the V1 workflows. Portfolio tracking, simulated trading, broker trades, Dividend/Balanced composite scoring, and additional indicator families are outside V1.
 - Preserve existing ingestion and development resources. Do not copy production state, users, secrets, Terraform state, or non-stock production data. With explicit owner approval, a development smoke test may copy the BigQuery stock tables only from `prod-tradvisor` to `dev-tradvisor`; this exception is limited to those tables, must not modify production, and must be recorded in the task. Do not run cloud plans, applies, migrations, paid queries, seeding, or schedule activation without the separate approval specified in the architecture.

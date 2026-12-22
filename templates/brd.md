@@ -26,6 +26,10 @@ Use the common artifact header for versioned artifacts. For GitHub records, incl
 
 [Complete with links to use-case and core business activity .puml sources.]
 
+## Interview and decision log
+
+[Complete with question, answer, status (confirmed, assumed or deferred), who answered, date and affected BR-IDs. List assumptions awaiting confirmation first.]
+
 ## Approval and questions
 
 [Complete with business decision link and exact artifact versions. Keep unresolved questions visible.]

@@ -124,3 +124,27 @@ skills:
   instructions: threat-modeling/SKILL.md
   source: factory
   status: implemented
+- name: factory-business-domain-elicitation
+  version: git-commit
+  purpose: Supply domain-specific interview questions, hidden business rules and
+    compliance probes for business requirements elicitation.
+  when_to_use:
+  - business requirements interview
+  - regulated or domain-heavy request
+  - unclear business rules or KPIs
+  keywords:
+  - elicitation
+  - interview
+  - domain
+  - compliance
+  inputs:
+  - approved intake record
+  - known domain and jurisdictions
+  - answers gathered so far
+  outputs:
+  - candidate questions by BRD section
+  - recommended default answers
+  - compliance items needing qualified review
+  instructions: business-domain-elicitation/SKILL.md
+  source: factory
+  status: implemented
