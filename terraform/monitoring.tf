@@ -165,16 +165,36 @@ resource "google_logging_metric" "publication_duplicate_not_collapsed" {
   }
 }
 
-resource "google_logging_metric" "publication_freshness_lag" {
+resource "google_logging_metric" "publication_latency_distribution" {
   count           = local.v1_monitoring_enabled ? 1 : 0
-  name            = "tradvisor_v1_publication_freshness_lag_ms"
-  filter          = "jsonPayload.event = \"publication.control\" AND jsonPayload.control_outcome = \"published\""
+  name            = "tradvisor_v1_publication_latency_distribution_ms"
+  filter          = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.v1_api_service_name}-publication-control\" AND jsonPayload.event = \"publication.control\" AND jsonPayload.control_outcome = \"published\""
   value_extractor = "EXTRACT(jsonPayload.duration_ms)"
 
   metric_descriptor {
     metric_kind = "DELTA"
-    value_type  = "INT64"
+    value_type  = "DISTRIBUTION"
     unit        = "ms"
+  }
+
+  bucket_options {
+    linear_buckets {
+      num_finite_buckets = 15
+      width              = 60000
+      offset             = 0
+    }
+  }
+}
+
+resource "google_logging_metric" "publication_latency_over_15m" {
+  count  = local.v1_monitoring_enabled ? 1 : 0
+  name   = "tradvisor_v1_publication_latency_over_15m"
+  filter = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.v1_api_service_name}-publication-control\" AND jsonPayload.event = \"publication.control\" AND jsonPayload.control_outcome = \"published\" AND jsonPayload.duration_ms > 900000"
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    unit        = "1"
   }
 }
 
@@ -212,25 +232,26 @@ resource "google_monitoring_alert_policy" "publication_control" {
 
 resource "google_monitoring_alert_policy" "publication_freshness" {
   count        = local.v1_monitoring_enabled ? 1 : 0
-  display_name = "Tradvisor V1 publication freshness exceeds 15 minutes"
+  display_name = "Tradvisor V1 publication latency exceeds 15 minutes"
   combiner     = "OR"
+  depends_on   = [google_logging_metric.publication_latency_over_15m]
 
   conditions {
-    display_name = "Managed write to active publication lag"
+    display_name = "Callback receipt to active publication"
     condition_threshold {
-      filter          = "metric.type=\"logging.googleapis.com/user/tradvisor_v1_publication_freshness_lag_ms\" resource.type=\"global\""
+      filter          = "metric.type=\"logging.googleapis.com/user/tradvisor_v1_publication_latency_over_15m\" resource.type=\"cloud_run_revision\" resource.labels.service_name=\"${var.v1_api_service_name}-publication-control\""
       comparison      = "COMPARISON_GT"
-      threshold_value = 900000
+      threshold_value = 0
       duration        = "0s"
       aggregations {
         alignment_period   = "${var.v1_monitoring_check_interval_seconds}s"
-        per_series_aligner = "ALIGN_MAX"
+        per_series_aligner = "ALIGN_SUM"
       }
     }
   }
 
   documentation {
-    content   = "A successful shares or financials managed write has exceeded the ready-input target before confirmed active publication. Preserve the previous complete batch; manual recovery needs separate owner approval."
+    content   = "A completed publication took more than 15 minutes from first accepted completion callback to active publication. Inspect the sanitized publication-control outcome and active input identity. This alert does not detect requests without a successful terminal publication event. Manual job execution is recovery-only and needs separate owner approval."
     mime_type = "text/markdown"
   }
 }
