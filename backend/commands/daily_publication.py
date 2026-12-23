@@ -2,16 +2,24 @@
 
 import logging
 
-from backend.observability import SanitizedLogger, configure_json_stdout
+from backend.observability import OPERATIONAL_EVENT, OPERATIONAL_LOGGER, configure_json_stdout
 from backend.jobs.runtime import run_from_environment
 
 
-EVENTS = SanitizedLogger(configure_json_stdout(logging.getLogger(__name__)))
+LOGGER = logging.getLogger(f"{OPERATIONAL_LOGGER}.{__name__}")
 
 
 if __name__ == "__main__":
+    configure_json_stdout()
     try:
         run_from_environment()
     except Exception as error:
-        EVENTS.event("command.daily_publication", "failed", attributes={"error_class": type(error).__name__})
+        LOGGER.error(
+            OPERATIONAL_EVENT,
+            extra={"tradvisor": {
+                "event": "command.daily_publication",
+                "outcome": "failed",
+                "error_class": type(error).__name__,
+            }},
+        )
         raise

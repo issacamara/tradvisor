@@ -20,7 +20,7 @@ resource "google_logging_project_bucket_config" "v1_application" {
 resource "google_logging_metric" "v1_failures" {
   count  = local.v1_monitoring_enabled ? 1 : 0
   name   = "tradvisor_v1_operational_failures"
-  filter = "jsonPayload.tradvisor.event != \"\" AND jsonPayload.tradvisor.outcome = \"failure\""
+  filter = "jsonPayload.event != \"\" AND (jsonPayload.outcome = \"failed\" OR jsonPayload.outcome = \"failure\")"
 
   metric_descriptor {
     metric_kind = "DELTA"
@@ -132,7 +132,7 @@ resource "google_monitoring_alert_policy" "workflow_execution_failures" {
 resource "google_logging_metric" "publication_control_failures" {
   count  = local.v1_monitoring_enabled ? 1 : 0
   name   = "tradvisor_v1_publication_control_failures"
-  filter = "jsonPayload.tradvisor.event = \"publication.control\" AND (jsonPayload.tradvisor.control_outcome = \"analytical_failed\" OR jsonPayload.tradvisor.control_outcome = \"retry_exhausted\")"
+  filter = "jsonPayload.event = \"publication.control\" AND (jsonPayload.control_outcome = \"analytical_failed\" OR jsonPayload.control_outcome = \"retry_exhausted\")"
 
   metric_descriptor {
     metric_kind = "DELTA"
@@ -144,7 +144,7 @@ resource "google_logging_metric" "publication_control_failures" {
 resource "google_logging_metric" "publication_dispatch_missing" {
   count  = local.v1_monitoring_enabled ? 1 : 0
   name   = "tradvisor_v1_publication_dispatch_missing"
-  filter = "jsonPayload.tradvisor.event = \"publication.control\" AND jsonPayload.tradvisor.control_outcome = \"missing_dispatch_outcome\""
+  filter = "jsonPayload.event = \"publication.control\" AND jsonPayload.control_outcome = \"missing_dispatch_outcome\""
 
   metric_descriptor {
     metric_kind = "DELTA"
@@ -156,7 +156,7 @@ resource "google_logging_metric" "publication_dispatch_missing" {
 resource "google_logging_metric" "publication_duplicate_not_collapsed" {
   count  = local.v1_monitoring_enabled ? 1 : 0
   name   = "tradvisor_v1_publication_duplicate_not_collapsed"
-  filter = "jsonPayload.tradvisor.event = \"publication.control\" AND jsonPayload.tradvisor.control_outcome = \"duplicate_not_collapsed\""
+  filter = "jsonPayload.event = \"publication.control\" AND jsonPayload.control_outcome = \"duplicate_not_collapsed\""
 
   metric_descriptor {
     metric_kind = "DELTA"
@@ -168,8 +168,8 @@ resource "google_logging_metric" "publication_duplicate_not_collapsed" {
 resource "google_logging_metric" "publication_freshness_lag" {
   count           = local.v1_monitoring_enabled ? 1 : 0
   name            = "tradvisor_v1_publication_freshness_lag_ms"
-  filter          = "jsonPayload.tradvisor.event = \"publication.control\" AND jsonPayload.tradvisor.control_outcome = \"published\""
-  value_extractor = "EXTRACT(jsonPayload.tradvisor.duration_ms)"
+  filter          = "jsonPayload.event = \"publication.control\" AND jsonPayload.control_outcome = \"published\""
+  value_extractor = "EXTRACT(jsonPayload.duration_ms)"
 
   metric_descriptor {
     metric_kind = "DELTA"

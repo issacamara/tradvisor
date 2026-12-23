@@ -11,7 +11,7 @@ from typing import Any, Mapping
 
 from backend.admin.admission import FirestoreAdmissionStore
 from backend.configuration import RuntimeConfiguration
-from backend.observability import SanitizedLogger, configure_json_stdout
+from backend.observability import OPERATIONAL_EVENT
 from backend.recovery.register import GcsStorageAdapter, StorageAdapter
 
 UTC = timezone.utc
@@ -60,7 +60,7 @@ def build_clients(environ: Mapping[str, str] | None = None) -> AdminClients:
 
 
 def emit_success(
-    events: SanitizedLogger,
+    logger: logging.Logger,
     *,
     command: str,
     operation_id: str,
@@ -75,7 +75,10 @@ def emit_success(
     }
     if active is not None:
         attributes["records"] = sequence
-    events.event(f"command.{command}", "succeeded", attributes=attributes)
+    logger.info(
+        OPERATIONAL_EVENT,
+        extra={"tradvisor": {"event": f"command.{command}", "outcome": "succeeded", **attributes}},
+    )
     result: dict[str, str | int | bool] = {
         "action": action,
         "operation_id": operation_id,
@@ -87,15 +90,14 @@ def emit_success(
     print(json.dumps(result, sort_keys=True, separators=(",", ":")))
 
 
-def emit_failure(events: SanitizedLogger, *, command: str, operation_id: str | None, error: Exception) -> None:
+def emit_failure(logger: logging.Logger, *, command: str, operation_id: str | None, error: Exception) -> None:
     attributes: dict[str, str | int | bool] = {"error_class": type(error).__name__}
     if operation_id is not None and _IDENTIFIER.fullmatch(operation_id):
         attributes["correlation_id"] = operation_id
-    events.event(f"command.{command}", "failed", attributes=attributes)
-
-
-def logger(name: str) -> SanitizedLogger:
-    return SanitizedLogger(configure_json_stdout(logging.getLogger(name)))
+    logger.error(
+        OPERATIONAL_EVENT,
+        extra={"tradvisor": {"event": f"command.{command}", "outcome": "failed", **attributes}},
+    )
 
 
 def add_common_arguments(parser: Any) -> None:

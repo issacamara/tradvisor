@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-import contextlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import logging
@@ -17,9 +16,7 @@ from backend.contracts.publication_control import (
     ReadySourceInput,
     SourceInputIdentity,
 )
-from backend.observability import SanitizedLogger, configure_json_stdout
-
-EVENTS = SanitizedLogger(configure_json_stdout(logging.getLogger(__name__)))
+from backend.observability import OPERATIONAL_EVENT
 
 _T = TypeVar("_T")
 
@@ -147,22 +144,22 @@ class ExistingAnalyticalJobInvoker(Protocol):
         ...
 
 
-class PublicationControlObserver(Protocol):
-    """Emit only bounded, sanitized publication-control operational events."""
-
-    def completion(self, *, source: str, outcome: str, now: datetime) -> None:
-        ...
-
-    def control(
-        self,
-        *,
-        outcome: str,
-        sources: str,
-        attempts: int = 0,
-        now: datetime,
-        duration_ms: int | None = None,
-    ) -> None:
-        ...
+def _log_control(
+    logger: logging.Logger, *, outcome: str, sources: str, now: datetime,
+    attempts: int = 0, duration_ms: int = 0,
+) -> None:
+    logger.info(
+        OPERATIONAL_EVENT,
+        extra={"tradvisor": {
+            "event": "publication.control",
+            "outcome": outcome,
+            "control_outcome": outcome,
+            "sources": sources,
+            "attempt": attempts,
+            "occurred_at": now,
+            "duration_ms": duration_ms,
+        }},
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,13 +177,13 @@ class PublicationRequestController:
         store: PublicationControlStore,
         invoker: ExistingAnalyticalJobInvoker,
         configuration: PublicationControlConfiguration,
-        observer: PublicationControlObserver,
+        logger: logging.Logger,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._store = store
         self._invoker = invoker
         self._configuration = configuration
-        self._observer = observer
+        self._logger = logger
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     def accept(
@@ -240,7 +237,15 @@ class PublicationRequestController:
         outcome = self._store.transact(transition)
         if emitted is not None:
             source, event_outcome = emitted
-            self._observer.completion(source=source, outcome=event_outcome, now=received_at)
+            self._logger.info(
+                OPERATIONAL_EVENT,
+                extra={"tradvisor": {
+                    "event": "publication.completion",
+                    "outcome": event_outcome,
+                    "source": source,
+                    "occurred_at": received_at,
+                }},
+            )
         return outcome
 
     def dispatch_ready(self, *, now: datetime) -> PublicationControlOutcome | None:
@@ -249,7 +254,8 @@ class PublicationRequestController:
         claim = self._store.transact(lambda state: self._claim_ready(state, now))
         if isinstance(claim, PublicationControlOutcome) or claim is None:
             if claim is not None and claim.input_identity is not None:
-                self._observer.control(
+                _log_control(
+                    self._logger,
                     outcome=claim.outcome,
                     sources=",".join(item.source for item in claim.input_identity.inputs),
                     attempts=claim.analytical_attempts,
@@ -260,7 +266,8 @@ class PublicationRequestController:
             raise AssertionError("publication-control transition returned an invalid claim")
         active_claim = claim
         sources = ",".join(item.source for item in active_claim.identity.inputs)
-        self._observer.control(
+        _log_control(
+            self._logger,
             outcome="invocation_started", sources=sources, attempts=active_claim.attempt, now=now
         )
 
@@ -269,8 +276,15 @@ class PublicationRequestController:
                 self._invoker.invoke_and_wait(active_claim.identity)
             except Exception as error:
                 # The outcome contract has no failure-detail field; log only the error class.
-                with contextlib.suppress(ValueError):
-                    EVENTS.event("publication.analytical_invoke", "failed", attributes={"error_class": type(error).__name__, "attempt": attempt})
+                self._logger.error(
+                    OPERATIONAL_EVENT,
+                    extra={"tradvisor": {
+                        "event": "publication.analytical_invoke",
+                        "outcome": "failed",
+                        "error_class": type(error).__name__,
+                        "attempt": attempt,
+                    }},
+                )
                 failed = PublicationControlOutcome(
                     state="completed",
                     outcome="analytical_failed",
@@ -281,11 +295,13 @@ class PublicationRequestController:
                     lambda state: self._finish(state, active_claim.identity, failed)
                 )
                 if attempt == MAX_ANALYTICAL_ATTEMPTS:
-                    self._observer.control(
+                    _log_control(
+                        self._logger,
                         outcome="retry_exhausted", sources=sources, attempts=attempt, now=now
                     )
                     return failed
-                self._observer.control(
+                _log_control(
+                    self._logger,
                     outcome="analytical_failed", sources=sources, attempts=attempt, now=now
                 )
                 next_claim = self._store.transact(
@@ -308,7 +324,8 @@ class PublicationRequestController:
                 lambda state: self._finish(state, active_claim.identity, published)
             )
             completed_at = _utc(self._clock())
-            self._observer.control(
+            _log_control(
+                self._logger,
                 outcome="published",
                 sources=sources,
                 attempts=attempt,
@@ -372,7 +389,8 @@ class PublicationRequestController:
         if overdue is None:
             return False
         sources, duration_ms = overdue
-        self._observer.control(
+        _log_control(
+            self._logger,
             outcome="missing_dispatch_outcome", sources=sources, duration_ms=duration_ms, now=now
         )
         return True

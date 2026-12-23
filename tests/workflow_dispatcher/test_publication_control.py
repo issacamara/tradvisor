@@ -3,6 +3,9 @@ from __future__ import annotations
 from copy import deepcopy
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+import io
+import json
+import logging
 import threading
 from typing import Literal, TypeVar
 
@@ -14,6 +17,7 @@ from backend.contracts.publication_control import (
     PublicationControlOutcome,
     SourceInputIdentity,
 )
+from backend.observability import configure_json_stdout
 from backend.publication.control import (
     PublicationControlState,
     PublicationRequestController,
@@ -50,21 +54,6 @@ class RecordingInvoker:
             raise RuntimeError("private invoker error is not persisted")
 
 
-class RecordingObserver:
-    def __init__(self) -> None:
-        self.completions: list[tuple[str, str]] = []
-        self.controls: list[tuple[str, str, int]] = []
-
-    def completion(self, *, source: str, outcome: str, now: datetime) -> None:
-        self.completions.append((source, outcome))
-
-    def control(
-        self, *, outcome: str, sources: str, attempts: int = 0,
-        now: datetime, duration_ms: int | None = None,
-    ) -> None:
-        self.controls.append((outcome, sources, attempts))
-
-
 def completion(
     source: Literal["shares", "financials", "ratings"],
     revision: str,
@@ -83,13 +72,15 @@ def completion(
 
 
 def controller(
-    store: MemoryStore, invoker: RecordingInvoker, observer: RecordingObserver | None = None,
+    store: MemoryStore, invoker: RecordingInvoker, stream: io.StringIO | None = None,
 ) -> PublicationRequestController:
+    logger = logging.Logger("test-publication-control")
+    configure_json_stdout(logger, stream=stream if stream is not None else io.StringIO())
     return PublicationRequestController(
         store,
         invoker,
         PublicationControlConfiguration(debounce_seconds=10),
-        observer or RecordingObserver(),
+        logger,
         clock=lambda: START + timedelta(seconds=11),
     )
 
@@ -227,27 +218,36 @@ def test_persisted_state_round_trips_only_sanitized_fields() -> None:
 
 def test_control_emits_only_bounded_completion_and_terminal_events() -> None:
     store = MemoryStore()
-    observer = RecordingObserver()
-    control = controller(store, RecordingInvoker(), observer)
+    stream = io.StringIO()
+    control = controller(store, RecordingInvoker(), stream)
 
     control.accept(completion("ratings", "a"), received_at=START)
     control.accept(completion("shares", "a"), received_at=START)
     outcome = control.dispatch_ready(now=START + timedelta(seconds=10))
 
     assert outcome is not None and outcome.outcome == "published"
-    assert observer.completions == [
-        ("ratings", "ignored_completion"),
-        ("shares", "eligible_completion"),
-    ]
-    assert observer.controls == [("invocation_started", "shares", 1), ("published", "shares", 1)]
+    ignored, eligible, started, published = map(json.loads, stream.getvalue().splitlines())
+    assert (ignored["event"], ignored["source"], ignored["outcome"]) == (
+        "publication.completion", "ratings", "ignored_completion",
+    )
+    assert (eligible["source"], eligible["outcome"], eligible["occurred_at"]) == (
+        "shares", "eligible_completion", START.isoformat(),
+    )
+    assert (started["event"], started["control_outcome"]) == ("publication.control", "invocation_started")
+    assert (published["control_outcome"], published["sources"], published["attempt"]) == (
+        "published", "shares", 1,
+    )
 
 
 def test_missing_dispatch_outcome_is_observable_after_debounce() -> None:
     store = MemoryStore()
-    observer = RecordingObserver()
-    control = controller(store, RecordingInvoker(), observer)
+    stream = io.StringIO()
+    control = controller(store, RecordingInvoker(), stream)
     control.accept(completion("shares", "a"), received_at=START)
 
     assert not control.observe_missing_dispatch_outcome(now=START + timedelta(seconds=9))
     assert control.observe_missing_dispatch_outcome(now=START + timedelta(seconds=10))
-    assert observer.controls == [("missing_dispatch_outcome", "shares", 0)]
+    _, overdue = map(json.loads, stream.getvalue().splitlines())
+    assert (overdue["event"], overdue["control_outcome"], overdue["sources"], overdue["attempt"]) == (
+        "publication.control", "missing_dispatch_outcome", "shares", 0,
+    )

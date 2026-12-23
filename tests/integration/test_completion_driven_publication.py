@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import io
+import json
+import logging
 import threading
 from pathlib import Path
 from typing import Literal
@@ -13,6 +15,7 @@ from backend.contracts.publication_control import (
     ManagedWriteReceipt,
     SourceInputIdentity,
 )
+from backend.observability import configure_json_stdout
 from backend.publication.control import (
     PublicationControlState,
     PublicationRequestController,
@@ -32,28 +35,6 @@ class MemoryStore:
         with self.lock:
             result = transition(self.state)
             return result
-
-
-@dataclass
-class RecordingObserver:
-    completions: list[tuple[str, str]]
-    controls: list[tuple[str, int, int | None]]
-
-    def completion(self, *, source: str, outcome: str, now: datetime) -> None:
-        del now
-        self.completions.append((source, outcome))
-
-    def control(
-        self,
-        *,
-        outcome: str,
-        sources: str,
-        attempts: int = 0,
-        now: datetime,
-        duration_ms: int | None = None,
-    ) -> None:
-        del sources, now
-        self.controls.append((outcome, attempts, duration_ms))
 
 
 class RecordingInvoker:
@@ -88,13 +69,15 @@ def completion(
 def controller(
     store: MemoryStore,
     invoker: RecordingInvoker,
-    observer: RecordingObserver,
+    stream: io.StringIO | None = None,
 ) -> PublicationRequestController:
+    logger = logging.Logger("test-completion-driven-publication")
+    configure_json_stdout(logger, stream=stream if stream is not None else io.StringIO())
     return PublicationRequestController(
         store,
         invoker,
         PublicationControlConfiguration(debounce_seconds=10),
-        observer,
+        logger,
         clock=lambda: START + timedelta(seconds=11),
     )
 
@@ -102,8 +85,8 @@ def controller(
 def test_changed_imports_create_one_timed_job_request_and_coalesce() -> None:
     store = MemoryStore()
     invoker = RecordingInvoker()
-    observer = RecordingObserver([], [])
-    control = controller(store, invoker, observer)
+    stream = io.StringIO()
+    control = controller(store, invoker, stream)
 
     control.accept(completion("shares", "a"), received_at=START)
     control.accept(
@@ -120,14 +103,16 @@ def test_changed_imports_create_one_timed_job_request_and_coalesce() -> None:
         "financials",
     }
     assert invoker.calls == [outcome.input_identity]
-    assert observer.controls[-1] == ("published", 1, 11000)
+    published = json.loads(stream.getvalue().splitlines()[-1])
+    assert (published["event"], published["control_outcome"], published["attempt"], published["duration_ms"]) == (
+        "publication.control", "published", 1, 11000,
+    )
 
 
 def test_ratings_failures_unchanged_and_duplicate_delivery_do_not_execute() -> None:
     store = MemoryStore()
     invoker = RecordingInvoker()
-    observer = RecordingObserver([], [])
-    control = controller(store, invoker, observer)
+    control = controller(store, invoker)
 
     assert control.accept(completion("ratings", "a"), received_at=START) is None
     failed = control.accept(
@@ -160,8 +145,7 @@ def test_duplicate_dispatchers_claim_one_analytical_execution() -> None:
             assert release.wait(timeout=2)
 
     invoker = BlockingInvoker()
-    observer = RecordingObserver([], [])
-    control = controller(store, invoker, observer)
+    control = controller(store, invoker)
     control.accept(completion("shares", "a"), received_at=START)
     now = START + timedelta(seconds=10)
     results: list[object] = []
@@ -181,8 +165,7 @@ def test_duplicate_dispatchers_claim_one_analytical_execution() -> None:
 def test_retry_exhaustion_is_bounded_and_keeps_previous_publication_identity() -> None:
     store = MemoryStore()
     invoker = RecordingInvoker(failures=MAX_ANALYTICAL_ATTEMPTS)
-    observer = RecordingObserver([], [])
-    control = controller(store, invoker, observer)
+    control = controller(store, invoker)
     control.accept(completion("shares", "a"), received_at=START)
     previous_identity = "complete-batch-before-retry"
 

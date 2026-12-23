@@ -60,3 +60,39 @@ def test_monitoring_guidance_distinguishes_acceptance_from_completion() -> None:
     assert "Scheduler delivery acceptance" in guidance
     for source in ("shares", "dividends", "financials", "ratings"):
         assert f"`{source}`" in guidance
+
+
+def test_metric_payload_fields_exist_in_emitted_operational_records() -> None:
+    import io
+    import json
+    import logging
+    import re
+
+    from backend.observability import OPERATIONAL_EVENT, configure_json_stdout
+
+    monitoring = (TERRAFORM / "monitoring.tf").read_text(encoding="utf-8")
+    samples = {
+        "v1_failures": {"event": "api.request", "outcome": "failed"},
+        "publication_control_failures": {"control_outcome": "retry_exhausted"},
+        "publication_dispatch_missing": {"control_outcome": "missing_dispatch_outcome"},
+        "publication_duplicate_not_collapsed": {"control_outcome": "duplicate_not_collapsed"},
+        "publication_freshness_lag": {"control_outcome": "published", "duration_ms": 12345},
+    }
+    for metric, sample in samples.items():
+        stream = io.StringIO()
+        logger = logging.Logger("test-monitoring")
+        configure_json_stdout(logger, stream=stream)
+        fields = sample
+        if "control_outcome" in sample:
+            fields = {"event": "publication.control", "outcome": sample["control_outcome"], **sample}
+        logger.info(OPERATIONAL_EVENT, extra={"tradvisor": fields})
+        payload = json.loads(stream.getvalue())
+        assert payload["event"] == fields["event"]
+
+        declaration = monitoring.split(f'resource "google_logging_metric" "{metric}"', 1)[1]
+        metric_inputs = declaration.split("metric_descriptor", 1)[0]
+        assert set(re.findall(r"jsonPayload\.([\w.]+)", metric_inputs)) <= payload.keys()
+        assert f'\\"{fields.get("control_outcome", fields["outcome"])}\\"' in metric_inputs
+        if metric == "publication_freshness_lag":
+            assert "EXTRACT(jsonPayload.duration_ms)" in metric_inputs
+            assert payload["duration_ms"] == 12345
