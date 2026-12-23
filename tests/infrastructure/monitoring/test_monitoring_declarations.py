@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -22,14 +23,16 @@ def test_publication_control_conditions_are_distinct_and_sanitized() -> None:
     assert 'resource "google_logging_metric" "publication_control_failures"' in monitoring
     assert 'resource "google_logging_metric" "publication_dispatch_missing"' in monitoring
     assert 'resource "google_logging_metric" "publication_duplicate_not_collapsed"' in monitoring
-    assert 'resource "google_logging_metric" "publication_freshness_lag"' in monitoring
+    assert 'resource "google_logging_metric" "publication_latency_distribution"' in monitoring
+    assert 'resource "google_logging_metric" "publication_latency_over_15m"' in monitoring
+    assert "tradvisor_v1_publication_freshness_lag_ms" not in monitoring
     assert "analytical_failed" in monitoring
     assert "retry_exhausted" in monitoring
     assert "missing_dispatch_outcome" in monitoring
     assert "duplicate_not_collapsed" in monitoring
     assert "source payload" not in monitoring.lower()
     assert "manual job execution is recovery-only" in monitoring
-    assert "threshold_value = 900000" in monitoring
+    assert "jsonPayload.duration_ms > 900000" in monitoring
 
 
 def test_scheduler_delivery_and_workflow_execution_failures_are_independent() -> None:
@@ -76,7 +79,8 @@ def test_metric_payload_fields_exist_in_emitted_operational_records() -> None:
         "publication_control_failures": {"control_outcome": "retry_exhausted"},
         "publication_dispatch_missing": {"control_outcome": "missing_dispatch_outcome"},
         "publication_duplicate_not_collapsed": {"control_outcome": "duplicate_not_collapsed"},
-        "publication_freshness_lag": {"control_outcome": "published", "duration_ms": 12345},
+        "publication_latency_distribution": {"control_outcome": "published", "duration_ms": 12345},
+        "publication_latency_over_15m": {"control_outcome": "published", "duration_ms": 12345},
     }
     for metric, sample in samples.items():
         stream = io.StringIO()
@@ -93,6 +97,60 @@ def test_metric_payload_fields_exist_in_emitted_operational_records() -> None:
         metric_inputs = declaration.split("metric_descriptor", 1)[0]
         assert set(re.findall(r"jsonPayload\.([\w.]+)", metric_inputs)) <= payload.keys()
         assert f'\\"{fields.get("control_outcome", fields["outcome"])}\\"' in metric_inputs
-        if metric == "publication_freshness_lag":
+        if metric.startswith("publication_latency_"):
+            assert 'resource.type=\\"cloud_run_revision\\"' in metric_inputs
+            assert 'resource.labels.service_name=\\"${var.v1_api_service_name}-publication-control\\"' in metric_inputs
+        if metric == "publication_latency_distribution":
             assert "EXTRACT(jsonPayload.duration_ms)" in metric_inputs
+            descriptor, bucket_options = declaration.split("bucket_options", 1)
+            descriptor = descriptor.split("metric_descriptor", 1)[1]
+            assert 'value_type  = "DISTRIBUTION"' in descriptor
+            assert "linear_buckets" in bucket_options
             assert payload["duration_ms"] == 12345
+        if metric == "publication_latency_over_15m":
+            assert "jsonPayload.duration_ms > 900000" in metric_inputs
+            descriptor = declaration.split("metric_descriptor", 1)[1]
+            assert 'value_type  = "INT64"' in descriptor
+
+
+def test_publication_latency_threshold_is_strict_and_service_scoped() -> None:
+    monitoring = (TERRAFORM / "monitoring.tf").read_text(encoding="utf-8")
+    variables = (TERRAFORM / "variables.tf").read_text(encoding="utf-8")
+    threshold_filter = monitoring.split(
+        'resource "google_logging_metric" "publication_latency_over_15m"', 1
+    )[1].split("metric_descriptor", 1)[0]
+    alert_policy = monitoring.split(
+        'resource "google_monitoring_alert_policy" "publication_freshness"', 1
+    )[1]
+
+    assert 'resource.type=\\"cloud_run_revision\\"' in threshold_filter
+    assert 'resource.labels.service_name=\\"${var.v1_api_service_name}-publication-control\\"' in threshold_filter
+    assert 'resource.labels.service_name=\\"${var.v1_api_service_name}-publication-control\\"' in alert_policy
+    assert 'metric.type=\\"logging.googleapis.com/user/tradvisor_v1_publication_latency_over_15m\\"' in alert_policy
+    assert 'threshold_value = 0' in alert_policy
+    assert 'per_series_aligner = "ALIGN_SUM"' in alert_policy
+    assert 'depends_on   = [google_logging_metric.publication_latency_over_15m]' in alert_policy
+    assert 'display_name = "Callback receipt to active publication"' in alert_policy
+    assert 'default     = "tradvisor-v1-api"' in variables
+
+    duration_match = re.search(r"jsonPayload\.duration_ms\s*([><=]+)\s*(\d+)", threshold_filter)
+    outcome_match = re.search(r'jsonPayload\.control_outcome\s*=\s*\\"([^\\"]+)\\"', threshold_filter)
+    service_match = re.search(r'resource\.labels\.service_name=\\"([^\\"]+)\\"', threshold_filter)
+    assert duration_match is not None
+    assert outcome_match is not None
+    assert service_match is not None
+    operator, threshold_text = duration_match.groups()
+    threshold = int(threshold_text)
+    configured_service = service_match.group(1).replace(
+        "${var.v1_api_service_name}", "tradvisor-v1-api"
+    )
+
+    def counted(duration_ms: int, outcome: str, service: str) -> bool:
+        exceeds = duration_ms > threshold if operator == ">" else duration_ms >= threshold
+        return exceeds and outcome == outcome_match.group(1) and service == configured_service
+
+    assert not counted(899999, "published", "tradvisor-v1-api-publication-control")
+    assert not counted(900000, "published", "tradvisor-v1-api-publication-control")
+    assert counted(900001, "published", "tradvisor-v1-api-publication-control")
+    assert not counted(900001, "analytical_failed", "tradvisor-v1-api-publication-control")
+    assert not counted(900001, "published", "other-service")
