@@ -19,10 +19,10 @@ from backend.analysis.batch import (
     StockCalculation,
     build_analytical_batch,
 )
-from backend.observability import SanitizedLogger, configure_json_stdout
+from backend.observability import OPERATIONAL_EVENT, OPERATIONAL_LOGGER
 
 
-EVENTS = SanitizedLogger(configure_json_stdout(logging.getLogger(__name__)))
+LOGGER = logging.getLogger(f"{OPERATIONAL_LOGGER}.{__name__}")
 
 
 class DailyError(RuntimeError):
@@ -117,16 +117,36 @@ def run_daily(*, run_id: str, factory: BatchFactory, publisher: Publisher) -> Da
     try:
         batch = factory.build(run_id=run_id)
     except Exception as error:
-        EVENTS.event("daily.build", "failed", attributes={"error_class": type(error).__name__})
+        LOGGER.error(
+            OPERATIONAL_EVENT,
+            extra={"tradvisor": {
+                "event": "daily.build",
+                "outcome": "failed",
+                "error_class": type(error).__name__,
+            }},
+        )
         raise DailyError("daily batch build failed") from error
     if batch is None:
         return DailyRunResult(run_id, "unchanged", None, None)
     try:
         publication = publisher.publish(batch)
     except Exception as error:
-        EVENTS.event("daily.publish", "failed", attributes={"error_class": type(error).__name__})
+        LOGGER.error(
+            OPERATIONAL_EVENT,
+            extra={"tradvisor": {
+                "event": "daily.publish",
+                "outcome": "failed",
+                "error_class": type(error).__name__,
+            }},
+        )
         raise DailyError("daily publication failed; previous publication remains active") from error
-    EVENTS.event("daily.publish", "succeeded")
+    LOGGER.info(
+        OPERATIONAL_EVENT,
+        extra={"tradvisor": {
+            "event": "daily.publish",
+            "outcome": "succeeded",
+        }},
+    )
     return DailyRunResult(run_id, "published", batch.batch_id, publication)
 
 

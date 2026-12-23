@@ -45,12 +45,11 @@ from backend.read_api.readers import AnalysisPublisher
 from backend.store.firestore_sdk import FirestoreSdkStore
 from backend.store.repositories import Page
 from backend.publication.analysis import ServingStock
-from backend.observability import SanitizedLogger, configure_json_stdout
+from backend.observability import OPERATIONAL_EVENT, OPERATIONAL_LOGGER, configure_json_stdout
 
 PRIVATE_NO_STORE: Final = "private, no-store"
 MAX_BODY_BYTES: Final = 16 * 1024
-LOGGER = configure_json_stdout(logging.getLogger(__name__))
-EVENTS = SanitizedLogger(LOGGER)
+LOGGER = logging.getLogger(f"{OPERATIONAL_LOGGER}.{__name__}")
 ERROR_MESSAGES: Final = {
     "unauthenticated": "Authentication is required.", "admission_denied": "Current invitation access is required.",
     "email_unverified": "Verify your email before accessing the workspace.",
@@ -173,6 +172,7 @@ def create_app(
     clock: Callable[[], datetime] = _utc_now,
     request_id_factory: Callable[[], str] = _request_id,
 ) -> FastAPI:
+    configure_json_stdout()
     runtime_target = os.environ.get("TRADVISOR_RUNTIME_TARGET", "")
     if runtime_target == "api":
         runtime_configuration: RuntimeConfiguration | None = _api_configuration()
@@ -220,7 +220,14 @@ def create_app(
         try:
             response = await call_next(request)
         except Exception as error:
-            EVENTS.event("api.request", "failed", attributes={"error_class": type(error).__name__})
+            LOGGER.error(
+                OPERATIONAL_EVENT,
+                extra={"tradvisor": {
+                    "event": "api.request",
+                    "outcome": "failed",
+                    "error_class": type(error).__name__,
+                }},
+            )
             raise
         if request.url.path.startswith("/v1/"):
             response.headers["Cache-Control"] = PRIVATE_NO_STORE
@@ -300,7 +307,14 @@ def create_app(
         try:
             data = read_swing(selected_analysis, limit=query.limit, cursor=query.cursor, symbol=query.symbol, sector=query.sector, cursor_secret=selected_analysis_secret, now=clock)
         except Exception as error:
-            EVENTS.event("api.analysis_read", "failed", attributes={"error_class": type(error).__name__})
+            LOGGER.error(
+                OPERATIONAL_EVENT,
+                extra={"tradvisor": {
+                    "event": "api.analysis_read",
+                    "outcome": "failed",
+                    "error_class": type(error).__name__,
+                }},
+            )
             raise _analysis_failure(error) from error
         return ResponseEnvelope(data=data, meta=_meta(request, clock))
 
@@ -309,7 +323,14 @@ def create_app(
         try:
             data = read_long_term(selected_analysis, objective=query.objective, limit=query.limit, cursor=query.cursor, symbol=query.symbol, sector=query.sector, cursor_secret=selected_analysis_secret, now=clock)
         except Exception as error:
-            EVENTS.event("api.analysis_read", "failed", attributes={"error_class": type(error).__name__})
+            LOGGER.error(
+                OPERATIONAL_EVENT,
+                extra={"tradvisor": {
+                    "event": "api.analysis_read",
+                    "outcome": "failed",
+                    "error_class": type(error).__name__,
+                }},
+            )
             raise _analysis_failure(error) from error
         return ResponseEnvelope(data=data, meta=_meta(request, clock))
 
@@ -318,7 +339,14 @@ def create_app(
         try:
             data = read_stock(selected_analysis, symbol=symbol, cursor_secret=selected_analysis_secret, now=clock)
         except Exception as error:
-            EVENTS.event("api.analysis_read", "failed", attributes={"error_class": type(error).__name__})
+            LOGGER.error(
+                OPERATIONAL_EVENT,
+                extra={"tradvisor": {
+                    "event": "api.analysis_read",
+                    "outcome": "failed",
+                    "error_class": type(error).__name__,
+                }},
+            )
             raise _analysis_failure(error) from error
         return ResponseEnvelope(data=data, meta=_meta(request, clock))
 
@@ -327,7 +355,14 @@ def create_app(
         try:
             data = read_chart(selected_analysis, symbol=symbol, from_date=query.from_date, to_date=query.to_date, series=query.series, cursor_secret=selected_analysis_secret, now=clock)
         except Exception as error:
-            EVENTS.event("api.chart_read", "failed", attributes={"error_class": type(error).__name__})
+            LOGGER.error(
+                OPERATIONAL_EVENT,
+                extra={"tradvisor": {
+                    "event": "api.chart_read",
+                    "outcome": "failed",
+                    "error_class": type(error).__name__,
+                }},
+            )
             raise _analysis_failure(error) from error
         return ResponseEnvelope(data=data, meta=_meta(request, clock))
 

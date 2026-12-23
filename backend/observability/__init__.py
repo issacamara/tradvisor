@@ -1,6 +1,6 @@
-"""Bounded, sanitized operational telemetry primitives."""
+"""Bounded, sanitized operational telemetry."""
 
-from .events import JsonStdoutFormatter, OperationalEvent, PublicationControlEvents, SanitizedLogger, configure_json_stdout, record_event
+from .events import OPERATIONAL_EVENT, OPERATIONAL_LOGGER, configure_json_stdout
 from .health import is_stale
 
-__all__ = ["JsonStdoutFormatter", "OperationalEvent", "PublicationControlEvents", "SanitizedLogger", "configure_json_stdout", "is_stale", "record_event"]
+__all__ = ["OPERATIONAL_EVENT", "OPERATIONAL_LOGGER", "configure_json_stdout", "is_stale"]

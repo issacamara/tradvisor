@@ -7,11 +7,13 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import logging
 from typing import Any, Callable
 from urllib.parse import urljoin
 
 from backend.configuration import PublicationControlRuntimeConfiguration
 from backend.contracts.publication_control import ManagedImportCompletion, SourceInputIdentity
+from backend.observability import OPERATIONAL_LOGGER
 from backend.publication.control import PublicationControlState, PublicationRequestController
 
 
@@ -131,25 +133,8 @@ def build_controller() -> PublicationRequestController:
         GcsPublicationControlStore(bucket),
         CloudRunJobInvoker(configuration),
         configuration.control_configuration,
-        _PublicationEvents(),
+        logging.getLogger(f"{OPERATIONAL_LOGGER}.{__name__}"),
     )
-
-
-class _PublicationEvents:
-    def completion(self, *, source: str, outcome: str, now: datetime) -> None:
-        from backend.observability import SanitizedLogger, configure_json_stdout
-        import logging
-        SanitizedLogger(configure_json_stdout(logging.getLogger("publication"))).event(
-            "publication.completion", outcome, attributes={"source": source}, now=now
-        )
-
-    def control(self, *, outcome: str, sources: str, attempts: int = 0, now: datetime, duration_ms: int | None = None) -> None:
-        from backend.observability import SanitizedLogger, configure_json_stdout
-        import logging
-        SanitizedLogger(configure_json_stdout(logging.getLogger("publication"))).event(
-            "publication.control", outcome, duration_ms=duration_ms,
-            attributes={"control_outcome": outcome, "sources": sources, "attempt": attempts}, now=now
-        )
 
 
 def completion_identity(completion: ManagedImportCompletion) -> str:
