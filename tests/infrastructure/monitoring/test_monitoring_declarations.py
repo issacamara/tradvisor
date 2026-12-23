@@ -131,6 +131,8 @@ def test_publication_latency_threshold_is_strict_and_service_scoped() -> None:
     assert 'per_series_aligner = "ALIGN_SUM"' in alert_policy
     assert 'depends_on   = [google_logging_metric.publication_latency_over_15m]' in alert_policy
     assert 'display_name = "Callback receipt to active publication"' in alert_policy
+    assert "first accepted completion callback to active publication" in alert_policy
+    assert "does not detect requests without a successful terminal publication event" in alert_policy
     assert 'default     = "tradvisor-v1-api"' in variables
 
     duration_match = re.search(r"jsonPayload\.duration_ms\s*([><=]+)\s*(\d+)", threshold_filter)

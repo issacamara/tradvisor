@@ -251,7 +251,7 @@ resource "google_monitoring_alert_policy" "publication_freshness" {
   }
 
   documentation {
-    content   = "A successful shares or financials managed write has exceeded the ready-input target before confirmed active publication. Preserve the previous complete batch; manual recovery needs separate owner approval."
+    content   = "A completed publication took more than 15 minutes from first accepted completion callback to active publication. Inspect the sanitized publication-control outcome and active input identity. This alert does not detect requests without a successful terminal publication event. Manual job execution is recovery-only and needs separate owner approval."
     mime_type = "text/markdown"
   }
 }
