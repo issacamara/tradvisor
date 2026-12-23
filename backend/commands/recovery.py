@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import logging
 
 from backend.commands.admin_support import (
     add_common_arguments,
     build_clients,
     emit_failure,
     emit_success,
-    logger,
     parse_utc,
     require_identifier,
 )
+from backend.observability import OPERATIONAL_LOGGER, configure_json_stdout
 from backend.recovery.register import RUNTIME_SUBJECT, build_intent, confirm_decision, persist_intent, verify_completeness
+
+
+LOGGER = logging.getLogger(f"{OPERATIONAL_LOGGER}.{__name__}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -24,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    events = logger("tradvisor.command.recovery")
+    configure_json_stdout()
     try:
         operation_id = require_identifier(args.operation_id, field="operation-id")
         operator = require_identifier(args.operator, field="operator")
@@ -50,10 +54,10 @@ def main(argv: list[str] | None = None) -> int:
         head = confirm_decision(clients.store, persisted.operation_id)
         if head.operation_id != operation_id:
             raise RuntimeError("recovery decision did not become the runtime head")
-        emit_success(events, command="recovery", operation_id=operation_id, action="recovery", sequence=head.sequence)
+        emit_success(LOGGER, command="recovery", operation_id=operation_id, action="recovery", sequence=head.sequence)
         return 0
     except Exception as error:
-        emit_failure(events, command="recovery", operation_id=getattr(args, "operation_id", None), error=error)
+        emit_failure(LOGGER, command="recovery", operation_id=getattr(args, "operation_id", None), error=error)
         return 1
 
 

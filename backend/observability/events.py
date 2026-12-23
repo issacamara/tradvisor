@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import logging
@@ -33,121 +32,106 @@ _PUBLICATION_OUTCOME = re.compile(
 )
 
 
-def _bounded_name(value: str, *, field: str) -> None:
-    if not value or len(value) > _MAX_EVENT_NAME_LENGTH or _EVENT_NAME.fullmatch(value) is None:
-        raise ValueError(f"operational {field} must be a bounded lowercase name")
+OPERATIONAL_LOGGER = "tradvisor.operational"
+OPERATIONAL_EVENT = "tradvisor_operational_event"
+
+_TEXT_ATTRIBUTES = {
+    **dict.fromkeys(_CORRELATION_ATTRIBUTES, _SAFE_IDENTIFIER),
+    "error_class": _SAFE_ERROR_CLASS,
+    "source": _PUBLICATION_SOURCE,
+    "sources": _PUBLICATION_SOURCES,
+    "control_outcome": _PUBLICATION_OUTCOME,
+}
 
 
-def _bounded_text(value: str, *, field: str, pattern: re.Pattern[str]) -> None:
-    if not value or len(value) > _MAX_TEXT_VALUE_LENGTH or _SENSITIVE_VALUE.search(value) or pattern.fullmatch(value) is None:
-        raise ValueError(f"operational {field} is not a safe bounded value")
+def _bounded_int(value: object, maximum: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= maximum
 
 
-@dataclass(frozen=True, slots=True)
-class OperationalEvent:
-    name: str
-    outcome: str
-    occurred_at: datetime
-    duration_ms: int | None = None
-    attributes: Mapping[str, str | int | float | bool] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if self.occurred_at.tzinfo is None or self.occurred_at.utcoffset() != timezone.utc.utcoffset(self.occurred_at):
-            raise ValueError("operational events require an explicit UTC timestamp")
-        _bounded_name(self.name, field="event name")
-        _bounded_name(self.outcome, field="outcome")
-        if self.duration_ms is not None and (
-            isinstance(self.duration_ms, bool)
-            or not isinstance(self.duration_ms, int)
-            or not 0 <= self.duration_ms <= _MAX_DURATION_MS
-        ):
-            raise ValueError("duration must be a bounded non-negative integer")
-        unexpected_attributes = set(self.attributes) - _ALLOWED_ATTRIBUTES
-        if unexpected_attributes:
-            raise ValueError("operational attributes must use the bounded allowlist")
-        for key, value in self.attributes.items():
-            if key in _COUNT_ATTRIBUTES:
-                if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= _MAX_COUNT:
-                    raise ValueError("operational count attributes must be bounded integers")
-            elif key in _CORRELATION_ATTRIBUTES:
-                if not isinstance(value, str):
-                    raise ValueError("operational correlation attributes must be strings")
-                _bounded_text(value, field=key, pattern=_SAFE_IDENTIFIER)
-            elif key == "error_class":
-                if not isinstance(value, str):
-                    raise ValueError("operational error_class must be a string")
-                _bounded_text(value, field=key, pattern=_SAFE_ERROR_CLASS)
-            elif key == "source":
-                if not isinstance(value, str):
-                    raise ValueError("operational source must be a string")
-                _bounded_text(value, field=key, pattern=_PUBLICATION_SOURCE)
-            elif key == "sources":
-                if not isinstance(value, str):
-                    raise ValueError("operational sources must be a string")
-                _bounded_text(value, field=key, pattern=_PUBLICATION_SOURCES)
-            elif key == "control_outcome":
-                if not isinstance(value, str):
-                    raise ValueError("operational control outcome must be a string")
-                _bounded_text(value, field=key, pattern=_PUBLICATION_OUTCOME)
-
-    def as_log_fields(self) -> dict[str, str | int | float | bool]:
-        return {"event": self.name, "outcome": self.outcome, "occurred_at": self.occurred_at.astimezone(timezone.utc).isoformat(), "duration_ms": self.duration_ms or 0, **dict(self.attributes)}
+def _safe_text(value: object, pattern: re.Pattern[str], limit: int) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) <= limit
+        and pattern.fullmatch(value) is not None
+        and _SENSITIVE_VALUE.search(value) is None
+    )
 
 
-def record_event(logger: logging.Logger, event: OperationalEvent) -> None:
-    logger.info("tradvisor_operational_event", extra={"tradvisor": event.as_log_fields(), "_tradvisor_event": event})
+def _event_fields(
+    extra: Mapping[str, object], recorded_at: datetime,
+) -> dict[str, object] | None:
+    attributes = dict(extra)
+    name = attributes.pop("event", None)
+    outcome = attributes.pop("outcome", None)
+    occurred_at = attributes.pop("occurred_at", recorded_at)
+    duration_ms = attributes.pop("duration_ms", 0)
+    if (
+        not _safe_text(name, _EVENT_NAME, _MAX_EVENT_NAME_LENGTH)
+        or not _safe_text(outcome, _EVENT_NAME, _MAX_EVENT_NAME_LENGTH)
+        or not isinstance(occurred_at, datetime)
+        or occurred_at.utcoffset() != timezone.utc.utcoffset(occurred_at)
+        or not _bounded_int(duration_ms, _MAX_DURATION_MS)
+        or attributes.keys() - _ALLOWED_ATTRIBUTES
+    ):
+        return None
+
+    for key, value in attributes.items():
+        if key in _COUNT_ATTRIBUTES:
+            if not _bounded_int(value, _MAX_COUNT):
+                return None
+        elif not _safe_text(value, _TEXT_ATTRIBUTES[key], _MAX_TEXT_VALUE_LENGTH):
+            return None
+
+    return {
+        "event": name,
+        "outcome": outcome,
+        "occurred_at": occurred_at.astimezone(timezone.utc).isoformat(),
+        "duration_ms": duration_ms,
+        **attributes,
+    }
 
 
-class JsonStdoutFormatter(logging.Formatter):
-    """Render only validated operational events as one JSON object per stdout line."""
+def _sanitize_stdout(record: logging.LogRecord) -> bool:
+    recorded_at = datetime.fromtimestamp(record.created, timezone.utc)
+    extra = getattr(record, "tradvisor", None)
+    fields = (
+        _event_fields(extra, recorded_at)
+        if record.msg == OPERATIONAL_EVENT and not record.args and isinstance(extra, dict)
+        else None
+    )
+    if fields is None:
+        fields = {
+            "event": "logging.unstructured",
+            "outcome": "dropped",
+            "occurred_at": recorded_at.isoformat(),
+            "duration_ms": 0,
+        }
 
-    def format(self, record: logging.LogRecord) -> str:
-        event = getattr(record, "_tradvisor_event", None)
-        if isinstance(event, OperationalEvent):
-            fields = event.as_log_fields()
-        else:
-            fields = {
-                "event": "logging.unstructured",
-                "outcome": "dropped",
-                "occurred_at": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
-                "duration_ms": 0,
-            }
-        return json.dumps(fields, separators=(",", ":"), sort_keys=True, allow_nan=False)
+    # The standard formatter appends exception and stack details if present.
+    record.msg = json.dumps(fields, separators=(",", ":"), sort_keys=True, allow_nan=False)
+    record.args = ()
+    record.exc_info = None
+    record.exc_text = None
+    record.stack_info = None
+    return True
 
 
-def configure_json_stdout(logger: logging.Logger, *, stream: TextIO | None = None) -> logging.Logger:
-    """Configure one stdout handler for sanitized operational events only."""
+def configure_json_stdout(
+    logger: logging.Logger | None = None, *, stream: TextIO | None = None,
+) -> None:
+    """Set up the isolated operational stdout handler at process startup."""
+    if logger is None:
+        logger = logging.getLogger(OPERATIONAL_LOGGER)
+    stdout = stream if stream is not None else sys.stdout
+    if any(
+        _sanitize_stdout in handler.filters and getattr(handler, "stream", None) is stdout
+        for handler in logger.handlers
+    ):
+        return
 
-    handler = logging.StreamHandler(stream if stream is not None else sys.stdout)
-    handler.setFormatter(JsonStdoutFormatter())
+    handler = logging.StreamHandler(stdout)
+    handler.addFilter(_sanitize_stdout)
     logger.handlers.clear()
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     logger.propagate = False
-    return logger
-
-
-class SanitizedLogger:
-    def __init__(self, logger: logging.Logger) -> None:
-        self._logger = logger
-
-    def event(self, name: str, outcome: str, *, duration_ms: int | None = None, attributes: Mapping[str, str | int | float | bool] | None = None, now: datetime | None = None) -> None:
-        record_event(self._logger, OperationalEvent(name, outcome, now or datetime.now(timezone.utc), duration_ms, attributes or {}))
-
-
-class PublicationControlEvents:
-    """Bounded event adapter for completion-driven publication control."""
-
-    def __init__(self, logger: SanitizedLogger) -> None:
-        self._logger = logger
-
-    def completion(self, *, source: str, outcome: str, now: datetime) -> None:
-        self._logger.event(
-            "publication.completion", outcome, attributes={"source": source}, now=now
-        )
-
-    def control(self, *, outcome: str, sources: str, attempts: int = 0, now: datetime, duration_ms: int | None = None) -> None:
-        self._logger.event(
-            "publication.control", outcome, duration_ms=duration_ms,
-            attributes={"control_outcome": outcome, "sources": sources, "attempt": attempts}, now=now,
-        )
