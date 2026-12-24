@@ -49,7 +49,7 @@ class ManagedWriteReceipt(TypedDict):
 
 
 class ManagedImportCompletion(TypedDict):
-    """Portable successful-completion shape that marks an import with changed rows."""
+    """Portable successful-completion shape consumed by publication control."""
 
     source: Literal["shares", "financials"]
     status: Literal["succeeded"]
