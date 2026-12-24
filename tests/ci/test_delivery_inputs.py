@@ -1,4 +1,9 @@
+import os
+import subprocess
+import textwrap
 from pathlib import Path
+
+import pytest
 
 from scripts.ci.verify_delivery_inputs import validate
 
@@ -112,14 +117,45 @@ def test_development_plan_uses_deployed_images_and_scoped_staging_guard() -> Non
     assert "actions/upload-artifact@v4" not in plan
 
 
-def test_terraform_pr_plan_preserves_publication_control_service_url() -> None:
-    workflow = (Path(__file__).parents[2] / ".github/workflows/terraform.yml").read_text()
+@pytest.mark.parametrize(
+    ("event", "environment", "printed"),
+    [
+        ("pull_request", "development", True),
+        ("push", "development", False),
+        ("pull_request", "production", False),
+    ],
+)
+def test_failed_plan_prints_sanitized_errors_only_for_development_prs(
+    tmp_path: Path, event: str, environment: str, printed: bool
+) -> None:
+    root = Path(__file__).parents[2]
+    workflow = (root / ".github/workflows/terraform.yml").read_text()
     step = workflow.split("      - name: Plan without publishing state or plan contents", 1)[1]
-    environment = step.split("        env:\n", 1)[1].split("        run:\n", 1)[0]
-    assert (
-        "TF_VAR_publication_control_service_url: "
-        "${{ vars.TRADVISOR_PUBLICATION_CONTROL_SERVICE_URL }}"
-    ) in environment
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    terraform = tmp_path / "terraform"
+    terraform.write_text(
+        "#!/bin/sh\n[ \"$1\" = plan ] || exit 0\n"
+        "echo plan-body\necho 'Error: broken token=abc123' >&2\nexit 1\n"
+    )
+    terraform.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=root / "terraform",
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_EVENT_NAME": event,
+            "TF_VAR_environment": environment,
+        },
+        capture_output=True,
+        text=True,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 1
+    assert "Terraform plan generation failed." in output
+    assert ("Error: broken token=<redacted>" in output) is printed
+    assert "abc123" not in output
+    assert "plan-body" not in output
 
 
 def test_terraform_pr_plan_stages_development_dispatcher_prepare_phase() -> None:
@@ -143,16 +179,11 @@ def test_development_cloud_run_services_and_dispatcher_shims_keep_zero_scaling()
     api = runtime.split('resource "google_cloud_run_v2_service" "v1_api" {', 1)[1].split(
         '\nresource "', 1
     )[0]
-    publication = runtime.split(
-        'resource "google_cloud_run_v2_service" "publication_control" {', 1
-    )[1].split('\nresource "', 1)[0]
-    for service in (api, publication):
-        assert 'dynamic "scaling"' in service
-        assert 'for_each = var.environment == "development" ? [1] : []' in service
-        assert "min_instance_count = 0" in service
-        assert service.index('dynamic "scaling"') < service.index("template {")
+    assert 'dynamic "scaling"' in api
+    assert 'for_each = var.environment == "development" ? [1] : []' in api
+    assert "min_instance_count = 0" in api
+    assert api.index('dynamic "scaling"') < api.index("template {")
     assert "max_instance_count = var.v1_api_max_instance_count" in api
-    assert "max_instance_count = 1" in publication
     for workflow in (terraform_workflow, development_workflow):
         assert "'  scaling {'" in workflow
         assert "'    min_instance_count = 0'" in workflow

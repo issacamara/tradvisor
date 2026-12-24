@@ -112,21 +112,22 @@ def test_scheduler_creates_workflow_execution_with_oauth_and_json_argument() -> 
     assert "workflow_dispatcher[0].uri}/internal/workflows" not in scheduler
 
 
-def test_eligible_workflows_handoff_successful_completion_to_publication_control() -> None:
+def test_shares_workflow_runs_the_batch_job_only_after_changed_rows() -> None:
     workflow_block = FUNCTIONS.split(
         'resource "google_workflows_workflow" "retained_workflows"', 1
     )[1].split('resource "google_cloud_scheduler_job" "retained_jobs"', 1)[0]
-    assert "publication_completion" in workflow_block
-    assert "google_cloud_run_v2_service.publication_control[0].uri" in workflow_block
-    assert "body: $${insert_shares_response.body}" in workflow_block
-    assert "scrape_financials_response" not in workflow_block
-    assert "/internal/publication-control/completion" in workflow_block
+    gate = workflow_block.index('%{if local.v1_runtime_enabled && each.value.source == "shares"}')
+    changed = workflow_block.index('condition: $${get_type(insert_shares_response.body) == "map"}')
+    run = workflow_block.index("call: googleapis.run.v2.projects.locations.jobs.run")
+    assert workflow_block.index("%{endfor}") < gate < changed < run
+    assert "jobs/${google_cloud_run_v2_job.v1_batch[0].name}" in workflow_block
+    assert "body: {}" in workflow_block[run:]
+    assert "timeout: ${(var.v1_batch_max_retries + 1) * var.v1_batch_timeout_seconds + 300}" in workflow_block
+    assert RUNTIME.count('resource "google_cloud_run_v2_job" "v1_batch"') == 1
+    assert "daily_publication" not in FUNCTIONS
 
 
-def test_publication_completion_is_after_all_ingestion_stages() -> None:
-    workflow_block = FUNCTIONS.split(
-        'resource "google_workflows_workflow" "retained_workflows"', 1
-    )[1].split('resource "google_cloud_scheduler_job" "retained_jobs"', 1)[0]
-    loop_end = workflow_block.index("%{endfor}")
-    completion = workflow_block.index("- publication_completion:")
-    assert completion > loop_end
+def test_retired_control_plane_is_forgotten_without_deleting_cloud_resources() -> None:
+    retired = (ROOT / "terraform" / "publication_control.tf").read_text()
+    assert "resource " not in retired
+    assert retired.count("removed {") == retired.count("lifecycle { destroy = false }") == 4

@@ -27,7 +27,6 @@ STAGED = frozenset(
 STAGED_REPLACEMENT_JOB = "google_cloud_run_v2_job.fi1_financials_replacement[0]"
 RUNTIME_IMAGE_RESOURCES = {
     "google_cloud_run_v2_service.v1_api[0]": "google_cloud_run_v2_service",
-    "google_cloud_run_v2_service.publication_control[0]": "google_cloud_run_v2_service",
     "google_cloud_run_v2_job.v1_batch[0]": "google_cloud_run_v2_job",
 }
 COMPUTED_AFTER_UNKNOWN_FIELDS = frozenset(

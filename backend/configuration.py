@@ -17,7 +17,6 @@ from urllib.parse import urlsplit
 
 RuntimeTarget = Literal["api", "daily_job", "admin"]
 Environment = Literal["development", "production"]
-MAX_PUBLICATION_DEBOUNCE_SECONDS = 300
 
 _PROJECT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 _DATASET_ID = re.compile(r"^[A-Za-z0-9_]+$")
@@ -28,77 +27,6 @@ _FIRESTORE_DATABASE = re.compile(r"^(?:\(default\)|[a-z][a-z0-9-]{3,62})$")
 
 class RuntimeConfigurationError(ValueError):
     """A safe-to-report configuration error that never includes values."""
-
-
-@dataclass(frozen=True, slots=True)
-class PublicationControlConfiguration:
-    """Release configuration for the serialized publication-control process."""
-
-    debounce_seconds: int
-
-    @classmethod
-    def from_environment(
-        cls,
-        environ: Mapping[str, str] | None = None,
-    ) -> "PublicationControlConfiguration":
-        values = os.environ if environ is None else environ
-        raw_value = values.get("TRADVISOR_PUBLICATION_DEBOUNCE_SECONDS", "").strip()
-        if not raw_value:
-            raise RuntimeConfigurationError("TRADVISOR_PUBLICATION_DEBOUNCE_SECONDS is required")
-        if not raw_value.isdecimal():
-            raise RuntimeConfigurationError("TRADVISOR_PUBLICATION_DEBOUNCE_SECONDS must be a whole number")
-        debounce_seconds = int(raw_value)
-        if not 1 <= debounce_seconds <= MAX_PUBLICATION_DEBOUNCE_SECONDS:
-            raise RuntimeConfigurationError(
-                "TRADVISOR_PUBLICATION_DEBOUNCE_SECONDS must be positive and bounded"
-            )
-        return cls(debounce_seconds=debounce_seconds)
-
-
-@dataclass(frozen=True, slots=True)
-class PublicationControlRuntimeConfiguration:
-    """Explicit environment for the internal completion-control service."""
-
-    project_id: str
-    region: str
-    state_bucket: str
-    queue_name: str
-    service_url: str
-    service_account: str
-    job_name: str
-    control_configuration: PublicationControlConfiguration
-
-    @classmethod
-    def from_environment(cls, environ: Mapping[str, str] | None = None) -> "PublicationControlRuntimeConfiguration":
-        values = os.environ if environ is None else environ
-        names = {
-            "GOOGLE_CLOUD_PROJECT": "project_id",
-            "WORKFLOW_REGION": "region",
-            "TRADVISOR_PUBLICATION_CONTROL_BUCKET": "state_bucket",
-            "TRADVISOR_PUBLICATION_CONTROL_QUEUE": "queue_name",
-            "TRADVISOR_PUBLICATION_CONTROL_SERVICE_URL": "service_url",
-            "TRADVISOR_PUBLICATION_CONTROL_SERVICE_ACCOUNT": "service_account",
-            "TRADVISOR_BATCH_JOB_NAME": "job_name",
-        }
-        missing = [name for name in names if not values.get(name, "").strip()]
-        if missing:
-            raise RuntimeConfigurationError("required publication-control configuration is missing: " + ", ".join(missing))
-        project_id = values["GOOGLE_CLOUD_PROJECT"].strip()
-        if not _PROJECT_ID.fullmatch(project_id):
-            raise RuntimeConfigurationError("GOOGLE_CLOUD_PROJECT is invalid")
-        service_url = values["TRADVISOR_PUBLICATION_CONTROL_SERVICE_URL"].strip().rstrip("/")
-        if not service_url.startswith("https://") or any(ch in service_url for ch in "? #"):
-            raise RuntimeConfigurationError("publication-control service URL is invalid")
-        return cls(
-            project_id=project_id,
-            region=values["WORKFLOW_REGION"].strip(),
-            state_bucket=values["TRADVISOR_PUBLICATION_CONTROL_BUCKET"].strip(),
-            queue_name=values["TRADVISOR_PUBLICATION_CONTROL_QUEUE"].strip(),
-            service_url=service_url,
-            service_account=values["TRADVISOR_PUBLICATION_CONTROL_SERVICE_ACCOUNT"].strip(),
-            job_name=values["TRADVISOR_BATCH_JOB_NAME"].strip(),
-            control_configuration=PublicationControlConfiguration.from_environment(values),
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +209,4 @@ __all__ = [
     "RuntimeConfiguration",
     "RuntimeConfigurationError",
     "RuntimeTarget",
-    "PublicationControlConfiguration",
-    "PublicationControlRuntimeConfiguration",
 ]

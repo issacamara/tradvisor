@@ -8,7 +8,7 @@
 
 ## 1. Executive Summary
 
-FI-1 replaces the financials-specific Cloud Functions, Workflow, and archive path with one monthly private Cloud Run Job. The job discovers the RichBourse selector once, then scans each selected company's paginated listing serially in selector order. Scheduled runs select annual documents by publication year; the report fiscal year remains independently validated and identifies the retained `(symbol, fiscal_year)` row. The backward-compatible `historical` and `previous_year` modes remain available for explicit historical use and rollback. FI-1 skips already-ingested rows unless the advertised document link has changed. PDFs, extracted text, prompts, and model responses remain transient in process memory; `stocks.financials` is the only retained ingestion record. Complete successful symbol results are buffered and written through Terraform-managed staging in batches of at most ten terminal symbols, then emit one sanitized completion only after every current-run batch commits. OpenRouter extraction attempts `google/gemma-4-31b-it:free`, then `nvidia/nemotron-3-ultra-550b-a55b:free` (§13.3). The job retains the existing completion-driven Long-Term publication mechanism and introduces no user-facing workflow.
+FI-1 replaces the financials-specific Cloud Functions, Workflow, and archive path with one monthly private Cloud Run Job. The job discovers the RichBourse selector once, then scans each selected company's paginated listing serially in selector order. Scheduled runs select annual documents by publication year; the report fiscal year remains independently validated and identifies the retained `(symbol, fiscal_year)` row. The backward-compatible `historical` and `previous_year` modes remain available for explicit historical use and rollback. FI-1 skips already-ingested rows unless the advertised document link has changed. PDFs, extracted text, prompts, and model responses remain transient in process memory; `stocks.financials` is the only retained ingestion record. Complete successful symbol results are buffered and written through Terraform-managed staging in batches of at most ten terminal symbols, then emit one sanitized completion only after every current-run batch commits. OpenRouter extraction attempts `google/gemma-4-31b-it:free`, then `nvidia/nemotron-3-ultra-550b-a55b:free` (§13.3). Long-Term research picks up new rows at the next shares-driven analytical run; the job introduces no user-facing workflow.
 
 ## 2. Business Context & Drivers
 
@@ -32,7 +32,7 @@ The V1 Long-Term workflow needs consistent annual financial inputs without maint
 
 ## 4. Architecture Overview
 
-The source context is RichBourse; OpenRouter is an external extraction backing service; BigQuery owns durable financial rows; the existing completion-control path requests Long-Term publication after a successful changed import. The financial job is a private, stateless batch container; Cloud Scheduler is its only trigger.
+The source context is RichBourse; OpenRouter is an external extraction backing service; BigQuery owns durable financial rows; the next analytical run after a successful changed import refreshes Long-Term research. The financial job is a private, stateless batch container; Cloud Scheduler is its only trigger.
 
 ```mermaid
 flowchart LR
@@ -40,8 +40,7 @@ flowchart LR
   Job -->|selector, symbol pages, transient PDFs| RichBourse[RichBourse]
   Job -->|ordered extraction request| OpenRouter[OpenRouter]
   Job -->|one state read; staged MERGE| Financials[BigQuery stocks.financials]
-  Job -->|sanitized completion after commit| Control[Existing publication control]
-  Control --> Analysis[Existing analytical Cloud Run Job]
+  Financials --> Analysis[Existing analytical Cloud Run Job]
 ```
 
 ## 5. Component Design
@@ -74,12 +73,12 @@ flowchart LR
 - **Interfaces/data:** Storage identity is `symbol, fiscal_year`. `document_link` is a mutable source-reference attribute: a different link for the same identity permits replacement; a matching link is skipped.
 - **Technology:** BigQuery parameterized state query, staging table and `MERGE` after each ten terminal symbols and after the final partial batch.
 
-### 5.5 Completion and publication adapter
+### 5.5 Completion outcome
 
-- **Purpose:** Notify the existing publication control only when changed financial rows have committed.
+- **Purpose:** Report a sanitized outcome only when changed financial rows have committed. It does not start the analytical job.
 - **Reused:** Use the existing typed, sanitized managed-import completion contract.
 - **Interfaces/data:** Emits source identity/outcome metadata only; no PDF, extracted text, prompt, response, or secret is included.
-- **Technology:** Existing completion-control integration.
+- **Technology:** One JSON object in the job output.
 
 The FI-1 job keeps its parsing and validation helpers beside the runtime entrypoint. `parse_selector_symbols(html)`, `richbourse_symbol_page_url(symbol)`, `parse_annual_candidates(html, symbol, *, current_year, limit=5, selection_mode="historical")`, `is_approved_document_url(url)`, and `validate_extraction(payload, source_fiscal_year=...)` operate on source HTML and mappings; candidates contain only `symbol`, `fiscal_year`, and `document_link`, while validated results contain exactly the six FI-1 extraction fields. Candidate document URLs and every redirect target must remain on the HTTPS origin `https://www.richbourse.com`; runtime fetchers stop at the first off-origin redirect. Source PDFs/text and provider prompts/responses/evidence stay transient.
 
@@ -106,7 +105,7 @@ The FI-1 job keeps its parsing and validation helpers beside the runtime entrypo
 | `tests/ingestion/financial_pipeline/` | Offline regression coverage | Existing test location owns financial pipeline fixtures and behavior. |
 | Terraform BigQuery staging/MERGE resources | Financial row write | Satisfies the Terraform-managed-table policy and current 12-factor amendment. |
 | Dedicated financial runtime identity/OpenRouter secret metadata | Runtime credentials | Delivers secret-specific access without putting payloads in source or Terraform state. |
-| Managed import completion/publication control | Post-commit analytical refresh | Preserves the existing Long-Term correction-publication path. |
+| Managed import completion | Post-commit outcome | Keeps the existing typed, sanitized completion shape. |
 | Container build/release workflow | Job image delivery | Supports commit-addressed immutable image promotion across environments. |
 | Shared legacy archive requirements input and lock | Existing archive function packages | Retain their existing dependency set, including Firestore; removing a shared dependency changes unrelated package sources and must be handled in a separately scoped cleanup. |
 

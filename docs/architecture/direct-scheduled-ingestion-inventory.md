@@ -16,8 +16,8 @@ that any environment has been applied or that a schedule is active.
 There is no financial Scheduler-to-Workflow path, financial Cloud Function, or
 financial initialization Workflow in the active Terraform configuration. The
 FI-1 job emits the existing sanitized completion outcome after its changed
-financial `MERGE` commits, preserving the completion-driven Long-Term
-publication control. Runtime execution remains bounded to 60 minutes.
+financial `MERGE` commits. Nothing consumes that outcome automatically: the next
+analytical run picks up the new rows. Runtime execution remains bounded to 60 minutes.
 
 ## Retirement and retained assets
 
@@ -30,8 +30,10 @@ FI-1 image; this change removes only their legacy Cloud Functions packaging.
 Financial PDF archive objects, annual-financial revision assets, canonical
 BigQuery rows and Terraform-managed financial tables are not deleted or
 migrated. Shares, dividends and ratings workflow/scheduler/function
-configuration remains intact. The completion-driven publication-control
-queue and IAM are outside the retirement boundary.
+configuration remains intact. `shares-wf` starts the analytical job directly
+after an import that wrote rows. The former publication-control service,
+bucket, queue and service account are removed from Terraform state without
+being deleted; the owner deletes them separately.
 
 ## Operational boundary
 

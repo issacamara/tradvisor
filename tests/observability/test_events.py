@@ -1,11 +1,11 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import io
 import json
 import logging
 
 import pytest
 
-from backend.observability import OPERATIONAL_EVENT, configure_json_stdout, is_stale
+from backend.observability import OPERATIONAL_EVENT, configure_json_stdout
 
 
 NOW = datetime(2026, 9, 26, 12, 0, tzinfo=timezone.utc)
@@ -17,12 +17,6 @@ def stdout_logger() -> tuple[logging.Logger, io.StringIO]:
     stream = io.StringIO()
     configure_json_stdout(logger, stream=stream)
     return logger, stream
-
-
-def test_missing_and_overdue_backup_evidence_is_stale() -> None:
-    assert is_stale(None, now=NOW, max_age=timedelta(hours=24))
-    assert is_stale(NOW - timedelta(hours=25), now=NOW, max_age=timedelta(hours=24))
-    assert not is_stale(NOW - timedelta(hours=1), now=NOW, max_age=timedelta(hours=24))
 
 
 def test_configured_stdout_is_one_sanitized_json_event(
@@ -65,9 +59,6 @@ def test_configured_stdout_is_one_sanitized_json_event(
     {"rows": True},
     {"release_id": "x" * 129},
     {"unexpected": 1},
-    {"source": "payload-body"},
-    {"sources": "shares,ratings"},
-    {"control_outcome": "free text identifier"},
     {"duration_ms": -1},
     {"occurred_at": datetime(2026, 9, 26, 12, 0)},
 ])

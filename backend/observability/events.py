@@ -21,15 +21,6 @@ _SENSITIVE_VALUE = re.compile(r"authorization|bearer|token|password|secret|api[_
 _COUNT_ATTRIBUTES = frozenset({"count", "rows", "records", "attempt", "retry_count"})
 _CORRELATION_ATTRIBUTES = frozenset({"batch_id", "correlation_id", "release_id", "run_id"})
 _ALLOWED_ATTRIBUTES = _COUNT_ATTRIBUTES | _CORRELATION_ATTRIBUTES | frozenset({"error_class"})
-_PUBLICATION_ATTRIBUTES = frozenset({"source", "sources", "control_outcome"})
-_ALLOWED_ATTRIBUTES |= _PUBLICATION_ATTRIBUTES
-_PUBLICATION_SOURCE = re.compile(r"(?:shares|financials|ratings)\Z")
-_PUBLICATION_SOURCES = re.compile(r"(?:financials,shares|financials|shares)\Z")
-_PUBLICATION_OUTCOME = re.compile(
-    r"(?:eligible_completion|ignored_completion|import_failed_no_request|coalescing|"
-    r"unchanged_input_no_op|invocation_started|published|analytical_failed|"
-    r"retry_exhausted|missing_dispatch_outcome|duplicate_not_collapsed)\Z"
-)
 
 
 OPERATIONAL_LOGGER = "tradvisor.operational"
@@ -38,9 +29,6 @@ OPERATIONAL_EVENT = "tradvisor_operational_event"
 _TEXT_ATTRIBUTES = {
     **dict.fromkeys(_CORRELATION_ATTRIBUTES, _SAFE_IDENTIFIER),
     "error_class": _SAFE_ERROR_CLASS,
-    "source": _PUBLICATION_SOURCE,
-    "sources": _PUBLICATION_SOURCES,
-    "control_outcome": _PUBLICATION_OUTCOME,
 }
 
 
