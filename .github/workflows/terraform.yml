@@ -205,6 +205,7 @@ jobs:
           TF_VAR_v1_batch_image: ${{ env.TF_VAR_environment == 'development' && steps.deployed-images.outputs.api_image || vars.APPROVED_API_IMAGE }}
           TF_VAR_fi1_financial_job_image: ${{ steps.deployed-images.outputs.fi1_image }}
         run: |
+          plan_errors="$RUNNER_TEMP/terraform-plan-errors.log"
           trap 'rm -f tfplan' EXIT
           if ! terraform init \
             -backend-config="bucket=$TF_STATE_BUCKET" \
@@ -213,8 +214,12 @@ jobs:
             echo "Terraform plan preparation failed." >&2
             exit 1
           fi
-          if ! terraform plan -out=tfplan -input=false -no-color >/dev/null 2>&1; then
+          if ! terraform plan -out=tfplan -input=false -no-color >/dev/null 2>"$plan_errors"; then
             echo "Terraform plan generation failed." >&2
+            # Owner-approved: development PRs show sanitized errors, never plan output.
+            if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$TF_VAR_environment" = development ]; then
+              python3 ../scripts/deployment/sanitize_terraform_diagnostics.py < "$plan_errors" | tail -80 >&2
+            fi
             exit 1
           fi
           if [ "$FI1_STAGING_TRANSITION" = true ]; then

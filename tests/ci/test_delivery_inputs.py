@@ -1,4 +1,9 @@
+import os
+import subprocess
+import textwrap
 from pathlib import Path
+
+import pytest
 
 from scripts.ci.verify_delivery_inputs import validate
 
@@ -110,6 +115,47 @@ def test_development_plan_uses_deployed_images_and_scoped_staging_guard() -> Non
     assert '[[ "$TF_VAR_v1_batch_image" =~' in workflow
     assert 'trap \'rm -f tfplan\' EXIT' in plan
     assert "actions/upload-artifact@v4" not in plan
+
+
+@pytest.mark.parametrize(
+    ("event", "environment", "printed"),
+    [
+        ("pull_request", "development", True),
+        ("push", "development", False),
+        ("pull_request", "production", False),
+    ],
+)
+def test_failed_plan_prints_sanitized_errors_only_for_development_prs(
+    tmp_path: Path, event: str, environment: str, printed: bool
+) -> None:
+    root = Path(__file__).parents[2]
+    workflow = (root / ".github/workflows/terraform.yml").read_text()
+    step = workflow.split("      - name: Plan without publishing state or plan contents", 1)[1]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    terraform = tmp_path / "terraform"
+    terraform.write_text(
+        "#!/bin/sh\n[ \"$1\" = plan ] || exit 0\n"
+        "echo plan-body\necho 'Error: broken token=abc123' >&2\nexit 1\n"
+    )
+    terraform.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=root / "terraform",
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_EVENT_NAME": event,
+            "TF_VAR_environment": environment,
+        },
+        capture_output=True,
+        text=True,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 1
+    assert "Terraform plan generation failed." in output
+    assert ("Error: broken token=<redacted>" in output) is printed
+    assert "abc123" not in output
+    assert "plan-body" not in output
 
 
 def test_terraform_pr_plan_stages_development_dispatcher_prepare_phase() -> None:
