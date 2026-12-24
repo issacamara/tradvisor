@@ -121,6 +121,7 @@ def test_shares_workflow_runs_the_batch_job_only_after_changed_rows() -> None:
     run = workflow_block.index("call: googleapis.run.v2.projects.locations.jobs.run")
     assert workflow_block.index("%{endfor}") < gate < changed < run
     assert "jobs/${google_cloud_run_v2_job.v1_batch[0].name}" in workflow_block
+    assert "body: {}" in workflow_block[run:]
     assert "timeout: ${(var.v1_batch_max_retries + 1) * var.v1_batch_timeout_seconds + 300}" in workflow_block
     assert RUNTIME.count('resource "google_cloud_run_v2_job" "v1_batch"') == 1
     assert "daily_publication" not in FUNCTIONS

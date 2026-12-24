@@ -159,6 +159,8 @@ main:
                   call: googleapis.run.v2.projects.locations.jobs.run
                   args:
                     name: projects/${var.project_id}/locations/${var.region}/jobs/${google_cloud_run_v2_job.v1_batch[0].name}
+                    # The connector requires a body even with no overrides.
+                    body: {}
                     connector_params:
                       # Outlast every bounded job attempt, plus startup slack.
                       timeout: ${(var.v1_batch_max_retries + 1) * var.v1_batch_timeout_seconds + 300}

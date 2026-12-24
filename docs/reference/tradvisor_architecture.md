@@ -152,7 +152,7 @@ Responses use the standard `data` and `meta` envelope and include explicit unava
 - The API fails closed if identity or allowlist admission cannot be verified.
 - The frontend has no service-account credentials and no direct Firestore write capability.
 - Published batches are immutable. A failed daily run leaves the most recent complete batch active and visible with its original date.
-- A successful daily shares import must lead to an active publication based on that input; a failed refresh fails the workflow execution and is alerted. A failed or stale publication is surfaced as stale/unavailable, never hidden by an interactive BigQuery fallback.
+- A successful daily shares import must lead to an active publication based on that input; a failed refresh fails the workflow execution, which alerts only where monitoring is enabled. A failed or stale publication is surfaced as stale/unavailable, never hidden by an interactive BigQuery fallback.
 - The shares workflow runs as the existing ingestion identity and starts the analytical job; it does not write Firestore.
 - Logs contain operational metadata only and never carry user secrets or credentials.
 
@@ -253,7 +253,7 @@ changes remain separately approved delivery steps.
 |---|---|
 | Trigger | A shares import that wrote rows starts the analytical job from `shares-wf`; a fixed-time analytical schedule is not the normal path. |
 | Dependencies | Shares are required for daily Swing/chart freshness. Changed financials appear after the next shares-driven run. Ratings are not a publication dependency. |
-| Failure and retry | Import failure starts no job. Job failure preserves the active complete batch, uses the job's finite retry policy, and fails the workflow execution, which the workflow-failure alert covers. |
+| Failure and retry | Import failure starts no job. Job failure preserves the active complete batch, uses the job's finite retry policy, and fails the workflow execution, which the workflow-failure alert covers where monitoring is enabled. The job does not start again until the next shares import that writes rows. |
 | Freshness | No automated 15-minute latency alert remains. The UI must distinguish a chart-specific unavailable state from publication-wide unavailability. |
 | Recovery | A manual job execution is recovery-only and requires separate owner approval. |
 
