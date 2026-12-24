@@ -149,17 +149,19 @@ main:
         result: ${function_name}_response
 %{endif}
 %{endfor}
-%{if trimspace(var.publication_control_service_url) != "" && each.value.source == "shares"}
-    - publication_completion:
-        call: http.post
-        args:
-          url: ${google_cloud_run_v2_service.publication_control[0].uri}/internal/publication-control/completion
-          auth:
-            type: OIDC
-            audience: ${google_cloud_run_v2_service.publication_control[0].uri}
-%{if each.value.source == "shares"}
-          body: $${insert_shares_response.body}
-%{endif}
+%{if local.v1_runtime_enabled && each.value.source == "shares"}
+    - run_analysis_when_shares_changed:
+        switch:
+          # insert_shares returns a JSON object only after it wrote new rows.
+          - condition: $${get_type(insert_shares_response.body) == "map"}
+            steps:
+              - run_analysis:
+                  call: googleapis.run.v2.projects.locations.jobs.run
+                  args:
+                    name: projects/${var.project_id}/locations/${var.region}/jobs/${google_cloud_run_v2_job.v1_batch[0].name}
+                    connector_params:
+                      # Outlast every bounded job attempt, plus startup slack.
+                      timeout: ${(var.v1_batch_max_retries + 1) * var.v1_batch_timeout_seconds + 300}
 %{endif}
 retry_transient_http:
   params: [e]

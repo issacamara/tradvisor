@@ -426,34 +426,6 @@ variable "v1_runtime_service_account_id" {
   default     = "tradvisor-v1-api"
 }
 
-variable "publication_control_service_account_id" {
-  description = "Dedicated least-privilege identity for V1 publication control"
-  type        = string
-  default     = "tradvisor-publication-control"
-
-  validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.publication_control_service_account_id))
-    error_message = "The publication-control service account ID must be a valid Google service-account ID."
-  }
-}
-
-variable "publication_control_debounce_seconds" {
-  description = "Bounded completion-to-publication debounce window"
-  type        = number
-  default     = 60
-
-  validation {
-    condition     = var.publication_control_debounce_seconds >= 1 && var.publication_control_debounce_seconds <= 300
-    error_message = "Publication-control debounce must be between one and 300 seconds."
-  }
-}
-
-variable "publication_control_service_url" {
-  description = "Fixed HTTPS URL of the internal publication-control service"
-  type        = string
-  default     = ""
-}
-
 variable "v1_cursor_secret_id" {
   description = "Metadata-only secret name referenced by the V1 runtime for cursor signing"
   type        = string

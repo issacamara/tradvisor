@@ -33,9 +33,8 @@ def test_inventory_records_duration_retry_and_overlap_contracts() -> None:
     assert "not evidence of an apply" in EVIDENCE
 
 
-def test_publication_control_is_outside_scheduled_retirement_boundary() -> None:
-    assert "publication-control" in EVIDENCE
-    assert "outside the retirement boundary" in EVIDENCE
+def test_retired_queues_are_not_declared_and_shares_starts_analysis() -> None:
+    assert "`shares-wf` starts the analytical job" in EVIDENCE
     assert 'manage_legacy_schedules ? var.jobs : {}' in FUNCTIONS
     assert 'resource "google_cloud_tasks_queue" "workflow_writers"' not in FUNCTIONS
     assert 'resource "google_cloud_tasks_queue_iam_member" "workflow_queue_enqueuer"' not in IAM

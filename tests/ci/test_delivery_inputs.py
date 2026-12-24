@@ -112,16 +112,6 @@ def test_development_plan_uses_deployed_images_and_scoped_staging_guard() -> Non
     assert "actions/upload-artifact@v4" not in plan
 
 
-def test_terraform_pr_plan_preserves_publication_control_service_url() -> None:
-    workflow = (Path(__file__).parents[2] / ".github/workflows/terraform.yml").read_text()
-    step = workflow.split("      - name: Plan without publishing state or plan contents", 1)[1]
-    environment = step.split("        env:\n", 1)[1].split("        run:\n", 1)[0]
-    assert (
-        "TF_VAR_publication_control_service_url: "
-        "${{ vars.TRADVISOR_PUBLICATION_CONTROL_SERVICE_URL }}"
-    ) in environment
-
-
 def test_terraform_pr_plan_stages_development_dispatcher_prepare_phase() -> None:
     workflow = (Path(__file__).parents[2] / ".github/workflows/terraform.yml").read_text()
     step = workflow.split("      - name: Stage development dispatcher prepare phase", 1)[1].split("      -", 1)[0]
@@ -143,16 +133,11 @@ def test_development_cloud_run_services_and_dispatcher_shims_keep_zero_scaling()
     api = runtime.split('resource "google_cloud_run_v2_service" "v1_api" {', 1)[1].split(
         '\nresource "', 1
     )[0]
-    publication = runtime.split(
-        'resource "google_cloud_run_v2_service" "publication_control" {', 1
-    )[1].split('\nresource "', 1)[0]
-    for service in (api, publication):
-        assert 'dynamic "scaling"' in service
-        assert 'for_each = var.environment == "development" ? [1] : []' in service
-        assert "min_instance_count = 0" in service
-        assert service.index('dynamic "scaling"') < service.index("template {")
+    assert 'dynamic "scaling"' in api
+    assert 'for_each = var.environment == "development" ? [1] : []' in api
+    assert "min_instance_count = 0" in api
+    assert api.index('dynamic "scaling"') < api.index("template {")
     assert "max_instance_count = var.v1_api_max_instance_count" in api
-    assert "max_instance_count = 1" in publication
     for workflow in (terraform_workflow, development_workflow):
         assert "'  scaling {'" in workflow
         assert "'    min_instance_count = 0'" in workflow

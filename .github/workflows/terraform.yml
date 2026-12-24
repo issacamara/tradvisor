@@ -204,7 +204,6 @@ jobs:
           TF_VAR_v1_api_image: ${{ env.TF_VAR_environment == 'development' && steps.deployed-images.outputs.api_image || vars.APPROVED_API_IMAGE }}
           TF_VAR_v1_batch_image: ${{ env.TF_VAR_environment == 'development' && steps.deployed-images.outputs.api_image || vars.APPROVED_API_IMAGE }}
           TF_VAR_fi1_financial_job_image: ${{ steps.deployed-images.outputs.fi1_image }}
-          TF_VAR_publication_control_service_url: ${{ vars.TRADVISOR_PUBLICATION_CONTROL_SERVICE_URL }}
         run: |
           trap 'rm -f tfplan' EXIT
           if ! terraform init \

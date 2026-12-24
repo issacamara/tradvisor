@@ -48,12 +48,6 @@ def _delivery_plan() -> dict[str, Any]:
             {"template": [{"revision": None, "containers": [{"image": API_IMAGE}]}]},
             {"template": [{"revision": True}]},
         ),
-        "google_cloud_run_v2_service.publication_control[0]": (
-            "google_cloud_run_v2_service",
-            {"template": {"revision": "old", "containers": [{"image": "old-api"}]}},
-            {"template": {"revision": None, "containers": [{"image": API_IMAGE}]}},
-            {"template": {"revision": True}},
-        ),
         "google_cloud_run_v2_job.v1_batch[0]": (
             "google_cloud_run_v2_job",
             {"template": [{"template": [{"revision": "old", "containers": [{"image": "old-api"}]}]}]},

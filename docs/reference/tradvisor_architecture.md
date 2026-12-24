@@ -27,8 +27,7 @@ The product publishes research, explanations, and evidence. It does not maintain
 flowchart LR
   Sources[BRVM and RichBourse sources] --> Ingestion[Ingestion workloads]
   Ingestion --> BQ[BigQuery stocks dataset]
-  Ingestion --> Trigger[Completion-driven publication control]
-  Trigger --> Analysis[Existing analytical publication job]
+  Ingestion -->|shares workflow, after changed rows| Analysis[Existing analytical publication job]
   BQ --> Analysis
   Analysis --> Serving[Firestore published batches]
   Serving --> API[Cloud Run FastAPI]
@@ -62,7 +61,7 @@ Cloud Tasks queues and the internal Cloud Run workflow-dispatcher are not part
 of the target scheduled-ingestion path. Their retirement is an implementation
 task, subject to dependency verification and the normal reviewed Terraform
 delivery process. Existing ingestion workflow definitions, schedules, GCS and
-BigQuery contracts, and completion-driven publication control remain unchanged.
+BigQuery contracts, and the import-driven analytical refresh remain in place.
 
 FI-1 is the financials-specific exception to this shared path. Its monthly
 Scheduler job invokes the financial-ingestion Cloud Run Job directly; it does
@@ -85,9 +84,9 @@ The static Next.js application uses authenticated client requests to the Cloud R
 The approved [v1.1 cloud-only ingestion amendment](https://github.com/issacamara/tradvisor/issues/1#issuecomment-6110931290) supersedes future V1 requirements for a separate share-price revision store and point-in-time share-correction replay. Completed #14 and #42 remain historical delivery records; this amendment does not delete or reclassify their delivered work.
 
 1. Existing non-financial ingestion functions retain incoming files and raw source evidence in GCS, then load company, share, dividend, and rating data into the configured environment's Terraform-managed `stocks` dataset. FI-1 instead downloads each selected financial PDF into job memory, discards the PDF and provider responses after validation, and retains only the resulting row in `stocks.financials`. Canonical `shares` observations are keyed by symbol and date; corrections may update that row while retaining the history needed for charts and indicator warm-up. V1 does not persist a separate share-price revision store or provide point-in-time replay of share corrections.
-2. A successful import emits a sanitized completion outcome only after its managed BigQuery write has finished. The reused ingestion workflow/control plane coalesces eligible outcomes and then starts the existing analytical Cloud Run Job. It is completion-driven, not a second fixed-time analytical schedule.
-3. `shares` is the daily publication dependency and starts a refresh after a successful daily import. `financials` starts a refresh after a successful import because it changes Long-Term inputs. `ratings` is retained as an ingestion dataset but neither gates nor starts publication in V1 because the current analytical reader does not consume it. Adding ratings later requires an approved analytical-contract amendment.
-4. The control plane serializes publication requests and uses a bounded, release-configured debounce window. Multiple eligible completions in that window produce at most one job execution. Before starting a run, it compares the source-input identity with the active publication; an unchanged input set is recorded as a no-op rather than producing a duplicate publication.
+2. `shares-wf` starts the existing analytical Cloud Run Job after a shares import that wrote rows, and waits for it. It is import-driven, not a second fixed-time analytical schedule. A run without new files skips the job.
+3. `shares` is the daily publication dependency. Changed `financials` rows are picked up by the next analytical run; they do not start one. `ratings` neither gates nor starts publication in V1 because the current analytical reader does not consume it. Adding ratings later requires an approved analytical-contract amendment.
+4. There is no separate publication control plane. The job's own finite retries apply, and re-importing the same rows may publish a new revision of the same session.
 5. The existing analytical job reads only the necessary partitioned BigQuery history, calculates indicators and Long-Term inputs, and writes an immutable publication batch.
 6. The job validates the candidate batch and atomically updates `publication_state/current` only after all required serving documents are present.
 7. Firestore serves compact, read-optimized publication documents. BigQuery remains the analytical source of truth and is never queried by an interactive request.
@@ -98,7 +97,6 @@ The approved [v1.1 cloud-only ingestion amendment](https://github.com/issacamara
 | Component | Responsibility |
 |---|---|
 | Ingestion | Reuse the BRVM/RichBourse adapters and managed BigQuery writer patterns. Non-financial sources retain incoming/raw evidence in GCS. Financials use the FI-1 monthly Cloud Run Job and retain only validated rows in BigQuery. |
-| Publication control | Extend the existing ingestion Workflow/dispatcher and serialized task-control pattern to accept successful input-completion outcomes, coalesce them, reject duplicate source snapshots, and invoke the existing analytical job. It does not calculate analytics or serve user requests. |
 | BigQuery | Store canonical source tables, including dated `shares` rows keyed by symbol/date, and partitioned analytical inputs. |
 | Analysis job | The single existing Cloud Run Job calculates EMA20/EMA50, RSI14, ATR14, traded-value liquidity, Swing entry state/strength, and Long-Term Growth research after an eligible input completion. |
 | Firestore | Store immutable analytical batches and one active-publication pointer only. |
@@ -121,7 +119,6 @@ Long-Term V1 publishes Growth scores when required financial inputs are availabl
 | `analysis_batches/{batch_id}/long_term/{symbol}` | Growth score, advisory state, factor contributions, and evidence. |
 | `analysis_batches/{batch_id}/charts/{symbol}` | Bounded dated close-price observations used by the frontend chart. |
 | `publication_state/current` | Active complete batch identifier and publication metadata. |
-| Publication-control state | Sanitized source-input identity, coalescing/request state, and last outcome needed to serialize a retry-safe dispatch. It contains no user data or source payloads. |
 
 These documents are rebuildable analytical serving copies. No user financial state is stored in Firestore.
 
@@ -144,7 +141,7 @@ Responses use the standard `data` and `meta` envelope and include explicit unava
 - Firebase Hosting serves the static frontend.
 - Cloud Run API uses zero minimum instances and request-based billing.
 - Heavy calculations run once per daily batch, preferably in BigQuery, not on interactive API requests.
-- The existing analytical Cloud Run Job remains the only recurring analytical compute. FI-1 adds one monthly ingestion job; it does not calculate or publish recommendations. Import-completion events may request the analytical job, but coalescing and input-snapshot deduplication ensure that one ready input set produces at most one analytical execution.
+- The existing analytical Cloud Run Job remains the only recurring analytical compute. FI-1 adds one monthly ingestion job; it does not calculate or publish recommendations. Each shares workflow execution starts at most one analytical execution.
 - BigQuery source and analytical tables use partitioning and only select the necessary symbols, dates, and columns.
 - Terraform declares development resources in `dev-tradvisor`; production remains isolated and read-only unless separately approved.
 - Deploy through the repository GitHub Actions workflow after a committed, pushed change and passing CI.
@@ -155,8 +152,8 @@ Responses use the standard `data` and `meta` envelope and include explicit unava
 - The API fails closed if identity or allowlist admission cannot be verified.
 - The frontend has no service-account credentials and no direct Firestore write capability.
 - Published batches are immutable. A failed daily run leaves the most recent complete batch active and visible with its original date.
-- A successful daily shares import must have an active publication based on that input within the existing 15-minute publication target; source-to-publication lag is monitored. A failed or stale publication is surfaced as stale/unavailable, never hidden by an interactive BigQuery fallback.
-- The completion trigger identity may invoke only the existing analytical job. It has no Firestore read/write privilege beyond the minimal publication-control state and no authority to change schedules, analytical rules, source tables, or user-serving data.
+- A successful daily shares import must lead to an active publication based on that input; a failed refresh fails the workflow execution and is alerted. A failed or stale publication is surfaced as stale/unavailable, never hidden by an interactive BigQuery fallback.
+- The shares workflow runs as the existing ingestion identity and starts the analytical job; it does not write Firestore.
 - Logs contain operational metadata only and never carry user secrets or credentials.
 
 ### OA-1 OpenRouter financials credential amendment
@@ -179,7 +176,7 @@ latest five available annual financial statements per RichBourse-listed
 company. This section supersedes the financials-specific Cloud Function,
 Workflow, GCS archive, extraction-artifact and initialization paths. It does
 not change financial formulas, Long-Term availability rules, source-table
-ownership, or completion-driven analytical publication.
+ownership, or the shares-driven analytical refresh.
 
 ### FI-1 requirements and decisions
 
@@ -199,7 +196,7 @@ flowchart LR
   Job -->|company pages and transient PDFs| RichBourse[RichBourse]
   Job -->|ordered extraction requests| OpenRouter[OpenRouter]
   Job -->|staged validated merge| Financials[BigQuery stocks.financials]
-  Job -->|sanitized completion| Publication[Publication control]
+  Financials -->|next shares-driven run| Analysis[Analytical job]
 ```
 
 The job is stateless and performs one bounded batch. It reads the configured
@@ -241,14 +238,12 @@ human-approved gate. Terraform plan/apply, paid provider calls, paid BigQuery
 queries, schedule activation and production operations remain separately
 approved actions.
 
-## Approved Publication-Orchestration Amendment
+## Publication-Orchestration Amendment
 
-The owner approved completion-driven publication on 2026-10-18 to prevent the
-published Firestore batch from lagging successful source imports. This
-amendment extends existing ingestion orchestration and the existing analytical
-Cloud Run Job. FI-1 subsequently introduces one monthly financial-ingestion
-batch job but no second analytical job, request-time BigQuery fallback, new
-analytical input, or new user-facing workflow.
+The owner approved completion-driven publication on 2026-10-18. On 2026-12-24
+the owner chose to retire its separate control plane (service, queue, state
+bucket and identity) because only the shares workflow used it. The shares
+workflow now starts the analytical job itself.
 
 This section describes target architecture and does not assert that it is
 deployed. Deployment, schedule activation, development proof, and operational
@@ -256,16 +251,14 @@ changes remain separately approved delivery steps.
 
 | Decision | Target architecture |
 |---|---|
-| Trigger | Successful completion of an eligible managed import is the publication trigger; a fixed-time analytical schedule is not the normal path. |
-| Dependencies | Shares are required for daily Swing/chart freshness. Financials trigger a Long-Term correction publication when they change. Ratings are not currently a publication dependency. |
-| Coalescing | A serialized control-plane extension applies a bounded configurable debounce and source-snapshot deduplication before invoking the job. |
-| Failure and retry | Import failure produces no publication request. Job failure preserves the active complete batch, uses the job's finite retry policy, and leaves a bounded sanitized outcome for alerting and recovery. |
-| Freshness | Monitor eligible source completion to active-publication lag against the existing 15-minute ready-input target. The UI must distinguish a chart-specific unavailable state from publication-wide unavailability. |
-| Recovery | A manual job execution is recovery-only and requires separate owner approval; it does not replace the automated completion trigger. |
+| Trigger | A shares import that wrote rows starts the analytical job from `shares-wf`; a fixed-time analytical schedule is not the normal path. |
+| Dependencies | Shares are required for daily Swing/chart freshness. Changed financials appear after the next shares-driven run. Ratings are not a publication dependency. |
+| Failure and retry | Import failure starts no job. Job failure preserves the active complete batch, uses the job's finite retry policy, and fails the workflow execution, which the workflow-failure alert covers. |
+| Freshness | No automated 15-minute latency alert remains. The UI must distinguish a chart-specific unavailable state from publication-wide unavailability. |
+| Recovery | A manual job execution is recovery-only and requires separate owner approval. |
 
-Implementation must use Terraform-managed control-plane resources and least-
-privilege service identities. Schedule activation, Terraform apply, batch
-execution, and any paid query remain separately approved operational actions.
+Schedule activation, Terraform apply, batch execution, and any paid query
+remain separately approved operational actions.
 
 ## Retired V1 Surface
 

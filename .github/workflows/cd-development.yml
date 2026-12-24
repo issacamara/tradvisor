@@ -372,7 +372,6 @@ jobs:
           FI1_PLAN_MODE: ${{ steps.fi1-scheduler-target.outputs.mode }}
           TF_VAR_v1_batch_command: '["python", "-m", "backend.commands.daily_publication"]'
           TF_VAR_v1_financials_table: ${{ vars.GCP_PROJECT_ID || 'dev-tradvisor' }}.stocks.financials
-          TF_VAR_publication_control_service_url: ${{ vars.TRADVISOR_PUBLICATION_CONTROL_SERVICE_URL }}
         run: |
           if terraform plan -out=tfplan -no-color > terraform-plan.log 2>&1; then
             python3 ../scripts/deployment/sanitize_terraform_diagnostics.py \
@@ -515,7 +514,6 @@ jobs:
           TF_VAR_fi1_financial_job_image: ${{ steps.release-image.outputs.fi1_job_image }}
           TF_VAR_v1_batch_command: '["python", "-m", "backend.commands.daily_publication"]'
           TF_VAR_v1_financials_table: ${{ vars.GCP_PROJECT_ID || 'dev-tradvisor' }}.stocks.financials
-          TF_VAR_publication_control_service_url: ${{ vars.TRADVISOR_PUBLICATION_CONTROL_SERVICE_URL }}
         run: |
           if [ "$AUTOMATIC_DELIVERY" != true ]; then
             cp ../reviewed-plan/function-source-archives/*.zip .
