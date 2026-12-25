@@ -315,35 +315,6 @@ jobs:
           import_if_absent 'google_cloud_scheduler_job.jobs["job3"]' "projects/$TF_VAR_project_id/locations/$GCP_REGION/jobs/dividends-job"
           import_if_absent 'google_cloud_scheduler_job.jobs["job5"]' "projects/$TF_VAR_project_id/locations/$GCP_REGION/jobs/financials-job"
           import_if_absent 'google_cloud_scheduler_job.jobs["job6"]' "projects/$TF_VAR_project_id/locations/$GCP_REGION/jobs/ratings-job"
-      - name: Restore temporary Terraform Cloud Tasks permission
-        if: >-
-          steps.delivery-gate.outputs.proceed == 'true' &&
-          (env.DELIVERY_ACTION == 'plan' || env.DELIVERY_ACTION == 'apply') &&
-          steps.fi1-scheduler-target.outputs.mode != 'transition' &&
-          steps.fi1-scheduler-apply.outputs.transition != 'true'
-        env:
-          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'dev-tradvisor' }}
-        run: |
-          terraform_principal="$(jq -r '.service_account_impersonation_url // empty | capture("serviceAccounts/(?<email>[^:]+)").email' "$GOOGLE_GHA_CREDS_PATH")"
-          case "$terraform_principal" in
-            *.iam.gserviceaccount.com) ;;
-            *) echo "Authenticated deployment principal is not a service account" >&2; exit 1 ;;
-          esac
-          gcloud projects add-iam-policy-binding "$GCP_PROJECT_ID" \
-            --member="serviceAccount:$terraform_principal" \
-            --role="roles/cloudtasks.admin" \
-            --quiet
-          for attempt in {1..12}; do
-            if gcloud tasks queues get-iam-policy publication-control-dispatch \
-              --location="$GCP_REGION" \
-              --project="$GCP_PROJECT_ID" \
-              --quiet >/dev/null; then
-              exit 0
-            fi
-            sleep 30
-          done
-          echo "Cloud Tasks IAM policy permission was not visible after 360 seconds" >&2
-          exit 1
       - name: Plan development changes
         if: >-
           steps.delivery-gate.outputs.proceed == 'true' &&

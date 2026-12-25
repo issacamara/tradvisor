@@ -302,12 +302,11 @@ def test_development_scheduler_transition_is_verified_before_saving_or_applying(
     assert 'verify_fi1_scheduler_plan.py apply "$FI1_TARGET"' in workflow
     assert workflow.index("Verify manually supplied development Terraform plan") < workflow.index(
         "Verify FI-1 Scheduler changes in the reviewed manual plan"
-    ) < workflow.index("Restore temporary Terraform Cloud Tasks permission")
+    ) < workflow.index("Plan development changes")
     plan_step = workflow.split("      - name: Plan development changes", 1)[1].split("      - name:", 1)[0]
     assert 'verify_fi1_scheduler_plan.py' in plan_step
     assert '"$FI1_PLAN_MODE" "$TF_VAR_fi1_financial_scheduler_target"' in plan_step
     for step in (
-        "Restore temporary Terraform Cloud Tasks permission",
         "Clear protection on retired workflow dispatcher",
         "Build development frontend",
         "Deploy static frontend",
